@@ -346,28 +346,25 @@ export function selectActiveMessages(
   const tokenCounts = unsummarized.map((msg) => estimateMessageTokens(msg, calibration));
   const fullTokens = tokenCounts.reduce((sum, count) => sum + count, 0);
 
-  if (fullTokens <= historyBudget) {
-    return {
-      messages: unsummarized,
-      startIndex,
-      activeStartIndex: startIndex,
-      totalTokens: fullTokens,
-      trimmed: false,
-    };
+  let keptStartOffset = 0;
+  let keptTokens = fullTokens;
+  let trimmed = false;
+
+  if (fullTokens > historyBudget) {
+    // Tail safety trim: keep as many newest messages as fit, always keeping at least the latest one.
+    keptStartOffset = unsummarized.length - 1;
+    keptTokens = tokenCounts[keptStartOffset];
+
+    for (let i = unsummarized.length - 2; i >= 0; i--) {
+      if (keptTokens + tokenCounts[i] > historyBudget) break;
+      keptTokens += tokenCounts[i];
+      keptStartOffset = i;
+    }
+    trimmed = keptStartOffset > 0;
   }
 
-  // Tail safety trim: keep as many newest messages as fit, always keeping at least the latest one.
-  let keptStartOffset = unsummarized.length - 1;
-  let keptTokens = tokenCounts[keptStartOffset];
-
-  for (let i = unsummarized.length - 2; i >= 0; i--) {
-    if (keptTokens + tokenCounts[i] > historyBudget) break;
-    keptTokens += tokenCounts[i];
-    keptStartOffset = i;
-  }
-
-  // Avoid starting a trimmed window on an orphaned assistant message when a user turn follows.
-  if (keptStartOffset > 0 && unsummarized[keptStartOffset].sender !== 'user') {
+  // Avoid starting the active window on an orphaned assistant message when a user turn follows.
+  if (unsummarized[keptStartOffset].sender !== 'user') {
     const firstUserOffset = unsummarized.findIndex((m, idx) => idx >= keptStartOffset && m.sender === 'user');
     if (firstUserOffset > keptStartOffset) {
       for (let i = keptStartOffset; i < firstUserOffset; i++) {
@@ -382,7 +379,7 @@ export function selectActiveMessages(
     startIndex,
     activeStartIndex: startIndex + keptStartOffset,
     totalTokens: keptTokens,
-    trimmed: keptStartOffset > 0,
+    trimmed,
   };
 }
 
@@ -437,8 +434,19 @@ export function planCompaction(input: {
     if (splitIndex === startIndex && nextTokens > summarizerCap) {
       // Prevent head-of-line deadlock when a single pasted message exceeds `summarizerCap`:
       // truncate a copy for the summarizer without mutating the stored UI message.
+      // Reserve room for its immediate AI reply when possible so the turn stays intact.
       const original = messages[startIndex];
-      const maxContentTokens = Math.max(1, summarizerCap - MESSAGE_OVERHEAD_TOKENS);
+      const nextReplyTokens =
+        original.sender === 'user' &&
+        startIndex + 2 <= maxSplitIndex &&
+        messages[startIndex + 1]?.sender === 'ai'
+          ? tokenCounts[1]
+          : 0;
+      const replyReserve =
+        nextReplyTokens > 0 && nextReplyTokens <= Math.floor(summarizerCap / 2)
+          ? nextReplyTokens
+          : 0;
+      const maxContentTokens = Math.max(1, summarizerCap - MESSAGE_OVERHEAD_TOKENS - replyReserve);
       const truncatedContent = truncateTextToTokenBudget(
         original.rawText || original.text || '',
         maxContentTokens,

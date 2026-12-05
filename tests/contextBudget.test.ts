@@ -197,6 +197,24 @@ describe('selectActiveMessages', () => {
     expect(selection.messages).toHaveLength(1);
     expect(selection.messages[0].id).toBe('a-1');
   });
+
+  it('skips leading orphaned assistant messages on the non-trimmed path when a user turn follows', () => {
+    const msgs: ChatMessage[] = [
+      msg('u-0', 'user', 'First prompt'),
+      msg('a-0', 'ai', 'Orphaned reply'),
+      msg('a-chess', 'ai', 'Consecutive assistant message'),
+      msg('u-1', 'user', 'Next user turn'),
+      msg('a-1', 'ai', 'Reply to next user turn'),
+    ];
+    const selection = selectActiveMessages(msgs, 1, 10_000);
+    expect(selection.startIndex).toBe(1);
+    expect(selection.activeStartIndex).toBe(3);
+    expect(selection.trimmed).toBe(false);
+    expect(selection.messages.map((m) => m.id)).toEqual(['u-1', 'a-1']);
+    expect(selection.totalTokens).toBe(
+      estimateMessageTokens(msgs[3]) + estimateMessageTokens(msgs[4])
+    );
+  });
 });
 
 describe('planCompaction (rolling / incremental)', () => {
@@ -269,14 +287,40 @@ describe('planCompaction (rolling / incremental)', () => {
     const plan = planCompaction({ messages: msgs, lastSummarizedIndex: 0, budget: localBudget });
     expect(plan).not.toBeNull();
     expect(plan!.fromIndex).toBe(0);
-    expect(plan!.toIndex).toBeGreaterThan(0);
+    expect(plan!.toIndex).toBe(2);
+    expect(msgs[plan!.toIndex].sender).toBe('user');
     expect(plan!.sliceTokens).toBeLessThanOrEqual(plan!.maxInputTokens);
     expect(plan!.sliceTokens).toBeLessThanOrEqual(MAX_SUMMARIZER_INPUT_TOKENS);
     // Truncated copy preserves both beginning and end while leaving original message untouched
     expect(plan!.messagesToCompact[0].text).toContain('HEAD_MARKER');
     expect(plan!.messagesToCompact[0].text).toContain('TAIL_MARKER');
     expect(plan!.messagesToCompact[0].text).toContain('truncated for memory compaction');
+    expect(plan!.messagesToCompact[1].id).toBe('a-0');
     expect(msgs[0].text).toBe(giantLog);
+  });
+
+  it('keeps next turn valid when an oversized user message is followed by an oversized AI reply', () => {
+    const giantUser = 'USER_START ' + 'u '.repeat(40_000) + ' USER_END';
+    const giantAi = 'AI_START ' + 'a '.repeat(40_000) + ' AI_END';
+    const msgs: ChatMessage[] = [
+      msg('u-giant', 'user', giantUser, giantUser),
+      msg('a-giant', 'ai', giantAi, giantAi),
+      msg('u-1', 'user', 'Follow-up question'),
+      msg('a-1', 'ai', 'Follow-up answer'),
+    ];
+    const localBudget = resolveContextBudgets({
+      apiConfig: { baseUrl: 'http://localhost:11434/v1', model: 'llama3', provider: 'ollama' },
+      systemPromptTokens: 900,
+    });
+    const plan = planCompaction({ messages: msgs, lastSummarizedIndex: 0, budget: localBudget });
+    expect(plan).not.toBeNull();
+    expect(plan!.toIndex).toBe(1);
+    expect(plan!.sliceTokens).toBeLessThanOrEqual(plan!.maxInputTokens);
+
+    // Even though `toIndex` landed on `a-giant`, active selection starts cleanly on `u-1`.
+    const nextSelection = selectActiveMessages(msgs, plan!.toIndex, 100_000);
+    expect(nextSelection.messages[0].sender).toBe('user');
+    expect(nextSelection.messages[0].id).toBe('u-1');
   });
 });
 
