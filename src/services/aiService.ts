@@ -2,6 +2,7 @@ import type { ApiConfig, ChatMessage, Persona, UserProfile } from '../types';
 import { generateExpressionPromptSection } from '../data/emotionRegistry';
 import { extractAndValidateDialogue } from './dubbingValidator';
 import {
+  MAX_SUMMARIZER_INPUT_TOKENS,
   MESSAGE_OVERHEAD_TOKENS,
   estimateTextTokens,
   extractModelContextLength,
@@ -9,6 +10,7 @@ import {
   recordPromptUsageCalibration,
   resolveContextBudgets,
   selectActiveMessages,
+  truncateTextToTokenBudget,
 } from './contextBudget';
 
 export interface StreamUsageInfo {
@@ -492,7 +494,8 @@ export async function generateEpisodicMemory(
   persona: Persona,
   apiConfig: ApiConfig,
   previousSummary?: string,
-  userProfile?: UserProfile | null
+  userProfile?: UserProfile | null,
+  maxTranscriptTokens: number = MAX_SUMMARIZER_INPUT_TOKENS
 ): Promise<string | null> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
@@ -522,9 +525,15 @@ Rules:
 
 ${previousSummary?.trim() ? `Here is your existing memory. Merge the new transcript into it while preserving valid information:\n"""\n${previousSummary.trim()}\n"""` : ''}`;
 
-  const conversationTranscript = messages
+  const rawTranscript = messages
     .map(m => `${m.sender === 'user' ? userName : persona.name}: ${m.rawText || m.text}`)
     .join('\n');
+  const calibration = getModelCalibration(normalizedBaseUrl, model);
+  const conversationTranscript = truncateTextToTokenBudget(
+    rawTranscript,
+    Math.max(1, maxTranscriptTokens),
+    calibration
+  );
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 45000);

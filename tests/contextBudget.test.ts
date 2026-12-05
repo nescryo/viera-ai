@@ -19,6 +19,7 @@ import {
   resetCalibrationCache,
   resolveContextBudgets,
   selectActiveMessages,
+  truncateTextToTokenBudget,
   updateCalibrationFactor,
 } from '../src/services/contextBudget';
 import { readSSEResponseStream } from '../src/services/aiService';
@@ -250,6 +251,46 @@ describe('planCompaction (rolling / incremental)', () => {
     const plan = planCompaction({ messages: msgs, lastSummarizedIndex: 0, budget });
     expect(plan).not.toBeNull();
     expect(plan!.sliceTokens).toBeLessThanOrEqual(MAX_SUMMARIZER_INPUT_TOKENS);
+    expect(plan!.maxInputTokens).toBe(MAX_SUMMARIZER_INPUT_TOKENS);
+  });
+
+  it('truncates an oversized head message copy to prevent head-of-line compaction deadlock', () => {
+    const giantLog = 'HEAD_MARKER ' + 'log line '.repeat(40_000) + ' TAIL_MARKER'; // ~90k tokens
+    const msgs: ChatMessage[] = [
+      msg('u-giant', 'user', giantLog, giantLog),
+      msg('a-0', 'ai', 'Got it, let me inspect that log.'),
+      msg('u-1', 'user', 'What did you find?'),
+      msg('a-1', 'ai', 'Looks like a timeout in the worker.'),
+    ];
+    const localBudget = resolveContextBudgets({
+      apiConfig: { baseUrl: 'http://localhost:11434/v1', model: 'llama3', provider: 'ollama' },
+      systemPromptTokens: 900,
+    });
+    const plan = planCompaction({ messages: msgs, lastSummarizedIndex: 0, budget: localBudget });
+    expect(plan).not.toBeNull();
+    expect(plan!.fromIndex).toBe(0);
+    expect(plan!.toIndex).toBeGreaterThan(0);
+    expect(plan!.sliceTokens).toBeLessThanOrEqual(plan!.maxInputTokens);
+    expect(plan!.sliceTokens).toBeLessThanOrEqual(MAX_SUMMARIZER_INPUT_TOKENS);
+    // Truncated copy preserves both beginning and end while leaving original message untouched
+    expect(plan!.messagesToCompact[0].text).toContain('HEAD_MARKER');
+    expect(plan!.messagesToCompact[0].text).toContain('TAIL_MARKER');
+    expect(plan!.messagesToCompact[0].text).toContain('truncated for memory compaction');
+    expect(msgs[0].text).toBe(giantLog);
+  });
+});
+
+describe('truncateTextToTokenBudget', () => {
+  it('enforces the token limit strictly for both Latin and CJK text under high calibration', () => {
+    const cjk = '日本語の長い会話ログをテストしています。'.repeat(500);
+    const truncatedCjk = truncateTextToTokenBudget(cjk, 300, CALIBRATION_MAX);
+    expect(estimateTextTokens(truncatedCjk, CALIBRATION_MAX)).toBeLessThanOrEqual(300);
+
+    const latin = 'BEGIN ' + 'word '.repeat(2_000) + ' END';
+    const truncatedLatin = truncateTextToTokenBudget(latin, 200, 1.4);
+    expect(estimateTextTokens(truncatedLatin, 1.4)).toBeLessThanOrEqual(200);
+    expect(truncatedLatin).toContain('BEGIN');
+    expect(truncatedLatin).toContain('END');
   });
 });
 

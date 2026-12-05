@@ -42,6 +42,9 @@ export const CALIBRATION_MAX = 1.6;
 export const CALIBRATION_ALPHA = 0.35;
 const MIN_CALIBRATION_TOKENS = 200;
 
+/** Marker inserted when an oversized single message must be truncated for background compaction. */
+const TRUNCATION_MARKER = '\n...[truncated for memory compaction]...\n';
+
 /** Matches CJK ideographs, Japanese Kana, Korean Hangul, and fullwidth symbols. */
 const CJK_CHAR_REGEX = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/g;
 
@@ -75,10 +78,12 @@ export interface CompactionPlan {
   fromIndex: number;
   /** Exclusive end index in `messages` (becomes the new `lastSummarizedIndex`). */
   toIndex: number;
-  /** Only the oldest unsummarized messages to feed into `generateEpisodicMemory`. */
+  /** Only the oldest unsummarized messages to feed into `generateEpisodicMemory` (oversized head copies truncated safely). */
   messagesToCompact: ChatMessage[];
-  /** Estimated tokens of `messagesToCompact`. */
+  /** Estimated tokens of `messagesToCompact` (guaranteed `<= maxInputTokens`). */
   sliceTokens: number;
+  /** Maximum transcript token budget enforced for this compaction call. */
+  maxInputTokens: number;
   /** Estimated tokens of all unsummarized messages before compaction. */
   unsummarizedTokens: number;
 }
@@ -180,6 +185,83 @@ export function estimateMessageTokens(
 ): number {
   const content = message.rawText || message.text || '';
   return MESSAGE_OVERHEAD_TOKENS + estimateTextTokens(content, calibration);
+}
+
+function avoidBrokenHighSurrogateEnd(text: string, endIndex: number): number {
+  if (endIndex <= 0 || endIndex >= text.length) return endIndex;
+  const code = text.charCodeAt(endIndex - 1);
+  // Avoid ending on an unpaired UTF-16 high surrogate (0xD800..0xDBFF).
+  return code >= 0xd800 && code <= 0xdbff ? endIndex - 1 : endIndex;
+}
+
+function avoidBrokenLowSurrogateStart(text: string, startIndex: number): number {
+  if (startIndex <= 0 || startIndex >= text.length) return startIndex;
+  const code = text.charCodeAt(startIndex);
+  // Avoid starting on an unpaired UTF-16 low surrogate (0xDC00..0xDFFF).
+  return code >= 0xdc00 && code <= 0xdfff ? startIndex + 1 : startIndex;
+}
+
+function takePrefixWithinTokens(text: string, maxTokens: number, calibration: number): string {
+  if (!text || maxTokens <= 0) return '';
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimateTextTokens(text.slice(0, mid), calibration) <= maxTokens) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return text.slice(0, avoidBrokenHighSurrogateEnd(text, lo));
+}
+
+function takeSuffixWithinTokens(text: string, maxTokens: number, calibration: number): string {
+  if (!text || maxTokens <= 0) return '';
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const start = text.length - mid;
+    if (estimateTextTokens(text.slice(start), calibration) <= maxTokens) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const start = avoidBrokenLowSurrogateStart(text, text.length - lo);
+  return text.slice(start);
+}
+
+/**
+ * Truncates text so its estimated token count is guaranteed to be `<= maxTokens`.
+ * Preserves both the beginning (~75%) and ending (~25%) of oversized content so context
+ * and conclusions are retained for memory summarization.
+ */
+export function truncateTextToTokenBudget(
+  text: string,
+  maxTokens: number,
+  calibration = 1
+): string {
+  if (!text || maxTokens <= 0) return '';
+  const safeMaxTokens = Math.floor(maxTokens);
+  if (safeMaxTokens <= 0) return '';
+  if (estimateTextTokens(text, calibration) <= safeMaxTokens) {
+    return text;
+  }
+
+  const markerTokens = estimateTextTokens(TRUNCATION_MARKER, calibration);
+  if (safeMaxTokens <= markerTokens + 2) {
+    return takePrefixWithinTokens(text, safeMaxTokens, calibration);
+  }
+
+  const contentBudget = safeMaxTokens - markerTokens;
+  const headBudget = Math.max(1, Math.floor(contentBudget * 0.75));
+  const tailBudget = Math.max(1, contentBudget - headBudget);
+
+  const head = takePrefixWithinTokens(text, headBudget, calibration);
+  const tail = takeSuffixWithinTokens(text, tailBudget, calibration);
+  return `${head}${TRUNCATION_MARKER}${tail}`;
 }
 
 /**
@@ -348,9 +430,29 @@ export function planCompaction(input: {
 
   let splitIndex = startIndex;
   let sliceTokens = 0;
+  let truncatedHeadMessage: ChatMessage | null = null;
 
   while (splitIndex < maxSplitIndex) {
     const nextTokens = tokenCounts[splitIndex - startIndex];
+    if (splitIndex === startIndex && nextTokens > summarizerCap) {
+      // Prevent head-of-line deadlock when a single pasted message exceeds `summarizerCap`:
+      // truncate a copy for the summarizer without mutating the stored UI message.
+      const original = messages[startIndex];
+      const maxContentTokens = Math.max(1, summarizerCap - MESSAGE_OVERHEAD_TOKENS);
+      const truncatedContent = truncateTextToTokenBudget(
+        original.rawText || original.text || '',
+        maxContentTokens,
+        calibration
+      );
+      truncatedHeadMessage = {
+        ...original,
+        text: truncatedContent,
+        ...(original.rawText !== undefined ? { rawText: truncatedContent } : {}),
+      };
+      sliceTokens = estimateMessageTokens(truncatedHeadMessage, calibration);
+      splitIndex = startIndex + 1;
+      break;
+    }
     if (splitIndex > startIndex && sliceTokens + nextTokens > summarizerCap) {
       break;
     }
@@ -382,11 +484,17 @@ export function planCompaction(input: {
     return null;
   }
 
+  const messagesToCompact = messages.slice(startIndex, splitIndex);
+  if (truncatedHeadMessage) {
+    messagesToCompact[0] = truncatedHeadMessage;
+  }
+
   return {
     fromIndex: startIndex,
     toIndex: splitIndex,
-    messagesToCompact: messages.slice(startIndex, splitIndex),
+    messagesToCompact,
     sliceTokens,
+    maxInputTokens: summarizerCap,
     unsummarizedTokens,
   };
 }

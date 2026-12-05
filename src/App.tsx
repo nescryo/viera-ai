@@ -346,7 +346,8 @@ export function App() {
                 currentPersona,
                 apiConfig,
                 latestSummary,
-                userProfile
+                userProfile,
+                compactionPlan.maxInputTokens
               )
                 .then((newReflection) => {
                   if (newReflection) {
