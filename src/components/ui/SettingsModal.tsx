@@ -50,6 +50,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [apiKey, setApiKey] = useState<string>(apiConfig.apiKey || apiConfig.deepseekApiKey || apiConfig.openRouterApiKey || '');
   const [model, setModel] = useState<string>(apiConfig.model || apiConfig.deepseekModel || activeProvider.defaultModel);
   const [availableModels, setAvailableModels] = useState<string[]>(apiConfig.availableModels || []);
+  const [modelContextLengths, setModelContextLengths] = useState<Record<string, number>>(
+    apiConfig.modelContextLengths || {}
+  );
 
   // Validation State
   const [validationStatus, setValidationStatus] = useState<ValidationStatus>('idle');
@@ -116,6 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setValidationStatus('valid');
       setValidationError(null);
       setAvailableModels(result.models);
+      setModelContextLengths(result.contextLengths || {});
 
       // Auto-select valid model if current model is empty or not in list
       if (result.models.length > 0 && !result.models.includes(model)) {
@@ -145,6 +149,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setValidationStatus('idle');
       setValidationError(null);
       setAvailableModels([]);
+      setModelContextLengths({});
     }
   };
 
@@ -249,6 +254,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       apiKey: apiKey.trim(),
       model: model.trim() || activeProvider.defaultModel,
       availableModels,
+      modelContextLengths,
 
       // Modern Split TTS
       ttsMode,

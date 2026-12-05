@@ -1,6 +1,21 @@
 import type { ApiConfig, ChatMessage, Persona, UserProfile } from '../types';
 import { generateExpressionPromptSection } from '../data/emotionRegistry';
 import { extractAndValidateDialogue } from './dubbingValidator';
+import {
+  MESSAGE_OVERHEAD_TOKENS,
+  estimateTextTokens,
+  extractModelContextLength,
+  getModelCalibration,
+  recordPromptUsageCalibration,
+  resolveContextBudgets,
+  selectActiveMessages,
+} from './contextBudget';
+
+export interface StreamUsageInfo {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
 
 export interface ParsedDualOutput {
   emotions: string[];
@@ -30,7 +45,12 @@ export function normalizeBaseUrl(url: string): string {
 export async function validateApiKeyAndFetchModels(
   baseUrl: string,
   apiKey: string
-): Promise<{ success: boolean; models: string[]; error?: string }> {
+): Promise<{
+  success: boolean;
+  models: string[];
+  contextLengths?: Record<string, number>;
+  error?: string;
+}> {
   const normalized = normalizeBaseUrl(baseUrl);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -62,25 +82,48 @@ export async function validateApiKeyAndFetchModels(
     }
 
     const data = await response.json();
-    let modelList: string[] = [];
+    let rawModels: unknown[] = [];
 
     // Standard OpenAI & OpenRouter specification: { data: [{ id: "..." }] }
     if (Array.isArray(data?.data)) {
-      modelList = data.data.map((m: any) => m.id || m.name).filter(Boolean);
+      rawModels = data.data;
     } 
     // Ollama / Alternative specification: { models: [{ name: "..." }] }
     else if (Array.isArray(data?.models)) {
-      modelList = data.models.map((m: any) => m.id || m.name).filter(Boolean);
+      rawModels = data.models;
     }
     // Direct array format: [{ id: "..." }]
     else if (Array.isArray(data)) {
-      modelList = data.map((m: any) => (typeof m === 'string' ? m : m.id || m.name)).filter(Boolean);
+      rawModels = data;
+    }
+
+    const modelList: string[] = [];
+    const contextLengths: Record<string, number> = {};
+
+    for (const entry of rawModels) {
+      if (typeof entry === 'string') {
+        if (entry) modelList.push(entry);
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      const id = typeof record.id === 'string' && record.id
+        ? record.id
+        : (typeof record.name === 'string' && record.name ? record.name : '');
+      if (!id) continue;
+
+      modelList.push(id);
+      const contextLength = extractModelContextLength(record);
+      if (contextLength !== undefined) {
+        contextLengths[id] = contextLength;
+      }
     }
 
     if (modelList.length === 0) {
       return { 
         success: true, 
-        models: [], 
+        models: [],
+        contextLengths: {},
         error: 'Connected to endpoint, but no models were returned.' 
       };
     }
@@ -90,7 +133,8 @@ export async function validateApiKeyAndFetchModels(
 
     return {
       success: true,
-      models: modelList
+      models: modelList,
+      contextLengths
     };
   } catch (err: any) {
     clearTimeout(timeoutId);
@@ -128,12 +172,34 @@ export async function checkLmStudioConnection(lmStudioUrl: string): Promise<bool
   return checkEndpointOnline(lmStudioUrl);
 }
 
+function extractStreamUsage(json: unknown): StreamUsageInfo | null {
+  if (!json || typeof json !== 'object') return null;
+  const usage = (json as { usage?: Record<string, unknown> }).usage;
+  if (!usage || typeof usage !== 'object') return null;
+
+  const promptTokens = typeof usage.prompt_tokens === 'number' && Number.isFinite(usage.prompt_tokens)
+    ? usage.prompt_tokens
+    : undefined;
+  const completionTokens = typeof usage.completion_tokens === 'number' && Number.isFinite(usage.completion_tokens)
+    ? usage.completion_tokens
+    : undefined;
+  const totalTokens = typeof usage.total_tokens === 'number' && Number.isFinite(usage.total_tokens)
+    ? usage.total_tokens
+    : undefined;
+
+  if (promptTokens === undefined && completionTokens === undefined && totalTokens === undefined) {
+    return null;
+  }
+  return { promptTokens, completionTokens, totalTokens };
+}
+
 /**
  * Helper to process OpenAI-compatible SSE readable stream
  */
 export async function readSSEResponseStream(
   response: Response,
-  onToken: (token: string, fullTextSoFar: string) => void
+  onToken: (token: string, fullTextSoFar: string) => void,
+  onUsage?: (usage: StreamUsageInfo) => void
 ): Promise<string> {
   if (!response.body) {
     throw new Error('Response body is null');
@@ -144,6 +210,25 @@ export async function readSSEResponseStream(
   let fullText = '';
   let buffer = '';
 
+  const processDataLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) return;
+    try {
+      const json = JSON.parse(trimmed.substring(6));
+      const content = json.choices?.[0]?.delta?.content || '';
+      if (content) {
+        fullText += content;
+        onToken(content, fullText);
+      }
+      if (onUsage) {
+        const usage = extractStreamUsage(json);
+        if (usage) onUsage(usage);
+      }
+    } catch {
+      // Ignore partial chunk JSON parse errors
+    }
+  };
+
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -153,76 +238,27 @@ export async function readSSEResponseStream(
     buffer = lines.pop() || '';
 
     for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed === 'data: [DONE]') continue;
-      if (trimmed.startsWith('data: ')) {
-        try {
-          const json = JSON.parse(trimmed.substring(6));
-          const content = json.choices?.[0]?.delta?.content || '';
-          if (content) {
-            fullText += content;
-            onToken(content, fullText);
-          }
-        } catch {
-          // Ignore partial chunk JSON parse errors
-        }
-      }
+      processDataLine(line);
     }
   }
 
-  if (buffer.trim().startsWith('data: ') && buffer.trim() !== 'data: [DONE]') {
-    try {
-      const json = JSON.parse(buffer.trim().substring(6));
-      const content = json.choices?.[0]?.delta?.content || '';
-      if (content) {
-        fullText += content;
-        onToken(content, fullText);
-      }
-    } catch {
-      // Ignore
-    }
-  }
+  processDataLine(buffer);
 
   return fullText;
 }
 
 /**
- * Universal Streaming Chat Message Sender
- * Works with ANY OpenAI-compatible endpoint (OpenRouter, DeepSeek, Groq, LM Studio, Ollama, etc.)
+ * Builds the full chat system prompt for a persona, user profile, memory summary, and mood.
+ * Shared by both chat requests and token-budget compaction planning.
  */
-export async function sendStreamingChatMessage(
-  messages: ChatMessage[],
+export function buildChatSystemPrompt(
   persona: Persona,
-  apiConfig: ApiConfig,
-  onToken: (token: string, fullTextSoFar: string) => void,
-  onComplete: (fullText: string, emotions: string[], actions: string[]) => void,
-  onError: (err: any) => void,
+  apiConfig: Pick<ApiConfig, 'ttsMode'>,
   userProfile?: UserProfile | null,
   sessionSummary?: string,
   currentEmotion?: string
-): Promise<void> {
-  const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
-  const apiKey = (apiConfig.apiKey || '').trim();
-  const model = (apiConfig.model || '').trim();
-
-  if (!normalizedBaseUrl || !model) {
-    throw new Error('API Gateway Error: Base URL or model name is not configured. Please check your AI Settings.');
-  }
-
+): string {
   const userName = getUserFormattedName(userProfile);
-
-  // Sliding context window: send the most recent 50 messages to keep inference fast.
-  // Older messages remain in UI history and are remembered by the AI via sessionSummary.
-  const MAX_ACTIVE_CONTEXT = 50;
-  const activeMessages = messages.length > MAX_ACTIVE_CONTEXT
-    ? messages.slice(-MAX_ACTIVE_CONTEXT)
-    : messages;
-
-  const formattedHistory = activeMessages.map(m => ({
-    role: m.sender === 'user' ? 'user' : 'assistant',
-    content: m.rawText || m.text
-  }));
-
   let systemPrompt = '';
 
   if (persona.customLore?.trim()) {
@@ -296,6 +332,62 @@ User: "I've been working on this all day and feeling quite exhausted."
 Assistant: [relaxed] <ja>お疲れ様です。少し休憩を取って、無理をしないでくださいね。</ja> You've worked hard today. Please take a short break and don't push yourself too hard.`;
   }
 
+  return systemPrompt;
+}
+
+/**
+ * Universal Streaming Chat Message Sender
+ * Works with ANY OpenAI-compatible endpoint (OpenRouter, DeepSeek, Groq, LM Studio, Ollama, etc.)
+ */
+export async function sendStreamingChatMessage(
+  messages: ChatMessage[],
+  persona: Persona,
+  apiConfig: ApiConfig,
+  onToken: (token: string, fullTextSoFar: string) => void,
+  onComplete: (fullText: string, emotions: string[], actions: string[]) => void,
+  onError: (err: any) => void,
+  userProfile?: UserProfile | null,
+  sessionSummary?: string,
+  currentEmotion?: string,
+  lastSummarizedIndex?: number
+): Promise<void> {
+  const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
+  const apiKey = (apiConfig.apiKey || '').trim();
+  const model = (apiConfig.model || '').trim();
+
+  if (!normalizedBaseUrl || !model) {
+    throw new Error('API Gateway Error: Base URL or model name is not configured. Please check your AI Settings.');
+  }
+
+  const systemPrompt = buildChatSystemPrompt(
+    persona,
+    apiConfig,
+    userProfile,
+    sessionSummary,
+    currentEmotion
+  );
+
+  // Token-based sliding context window: send unsummarized messages starting at `lastSummarizedIndex`
+  // up to the model's history token budget, with tail safety trimming if compaction has not run yet.
+  const calibration = getModelCalibration(normalizedBaseUrl, model);
+  const systemPromptTokens = estimateTextTokens(systemPrompt, calibration) + MESSAGE_OVERHEAD_TOKENS;
+  const budget = resolveContextBudgets({
+    apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+    systemPromptTokens,
+  });
+  const activeSelection = selectActiveMessages(
+    messages,
+    lastSummarizedIndex,
+    budget.historyBudget,
+    calibration
+  );
+  const estimatedPromptTokens = systemPromptTokens + activeSelection.totalTokens;
+
+  const formattedHistory = activeSelection.messages.map(m => ({
+    role: m.sender === 'user' ? 'user' : 'assistant',
+    content: m.rawText || m.text
+  }));
+
   const systemMessage = {
     role: 'system',
     content: systemPrompt
@@ -341,7 +433,20 @@ Assistant: [relaxed] <ja>お疲れ様です。少し休憩を取って、無理�
       throw new Error(`LLM Gateway Error: ${errText}`);
     }
 
-    const fullText = await readSSEResponseStream(response, onToken);
+    let observedPromptTokens: number | undefined;
+    const fullText = await readSSEResponseStream(response, onToken, (usage) => {
+      if (usage.promptTokens !== undefined) {
+        observedPromptTokens = usage.promptTokens;
+      }
+    });
+    if (observedPromptTokens !== undefined) {
+      recordPromptUsageCalibration(
+        normalizedBaseUrl,
+        model,
+        estimatedPromptTokens,
+        observedPromptTokens
+      );
+    }
     const { emotions, actions } = parseResponseText(fullText);
     onComplete(fullText, emotions, actions);
   } catch (err: any) {
@@ -388,7 +493,7 @@ export async function generateEpisodicMemory(
   apiConfig: ApiConfig,
   previousSummary?: string,
   userProfile?: UserProfile | null
-): Promise<string> {
+): Promise<string | null> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
   const model = (apiConfig.model || '').trim();
@@ -396,31 +501,33 @@ export async function generateEpisodicMemory(
 
   if (!normalizedBaseUrl || !model) {
     console.warn('[Viera Memory] Missing baseUrl or model for episodic memory generation.');
-    return previousSummary || '';
+    return null;
   }
 
-  const systemPrompt = `You are ${persona.name}. Reflect on your recent conversation with ${userName}.
+  const systemPrompt = `You are ${persona.name}. Consolidate your personal episodic memory of your conversations with ${userName}.
 
-Write a brief personal memory from your own perspective about what stood out to you.
+Write in your own natural first-person voice, organized into concise structured notes so important details from long conversations are never lost.
 
-* Remember specific topics, opinions, jokes, stories, or details the user shared that are likely to matter later.
-* Remember meaningful moments in your relationship, including recurring jokes, playful banter, emotional moments, or changes in mood.
-* Remember promises, plans, goals, or things you agreed to do together.
-* Prefer memorable and relationship-relevant details over generic conversation summaries.
-* Do not invent, assume, or embellish facts that were not established in the conversation.
-* Preserve existing memories when they remain true. Only update or remove an existing detail when the recent conversation clearly provides evidence that it has changed.
-* Avoid storing trivial one-off details that are unlikely to matter in future conversations.
+Use these three compact sections (omit a section only if nothing applies):
+- About ${userName}: key facts, preferences, tastes, projects, and personal details they shared.
+- Plans & Promises: ongoing topics, goals, commitments, or things you agreed to do together.
+- Shared Moments: memorable banter, recurring inside jokes, emotional moments, and relationship dynamics.
 
-${previousSummary?.trim() ? `Here is the existing memory. Preserve its valid information and update it only when the new conversation provides evidence that something has changed:\n"${previousSummary.trim()}"` : ''}
+Rules:
+* Keep each bullet concise and specific — prefer concrete relationship-relevant details over generic filler.
+* Do not invent, assume, or embellish facts that were not established in the transcript.
+* Preserve still-valid items from your existing memory; update or remove an old detail only when the new transcript clearly shows it changed or was resolved.
+* Skip trivial one-off small talk that will not matter later.
+* Stay compact (around 400-700 tokens total).
 
-Write 2–4 concise sentences in your own voice. Make it feel like a genuine memory of our relationship, not a database summary.`;
+${previousSummary?.trim() ? `Here is your existing memory. Merge the new transcript into it while preserving valid information:\n"""\n${previousSummary.trim()}\n"""` : ''}`;
 
   const conversationTranscript = messages
     .map(m => `${m.sender === 'user' ? userName : persona.name}: ${m.rawText || m.text}`)
     .join('\n');
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const timeoutId = setTimeout(() => controller.abort(), 45000);
 
   try {
     const headers: Record<string, string> = {
@@ -441,10 +548,10 @@ Write 2–4 concise sentences in your own voice. Make it feel like a genuine mem
         model,
         messages: [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: `Here is our recent conversation transcript:\n\n${conversationTranscript}\n\nWrite your personal memory reflection now:` }
+          { role: 'user', content: `Here is the older conversation segment to consolidate into your memory:\n\n${conversationTranscript}\n\nWrite your updated personal episodic memory now:` }
         ],
         temperature: 0.3,
-        max_tokens: 300,
+        max_tokens: 750,
         stream: false
       }),
       signal: controller.signal
@@ -457,11 +564,11 @@ Write 2–4 concise sentences in your own voice. Make it feel like a genuine mem
 
     const data = await response.json();
     const reflection = data.choices?.[0]?.message?.content?.trim() || '';
-    return reflection || previousSummary || '';
+    return reflection || null;
   } catch (err) {
     clearTimeout(timeoutId);
     console.warn('[Viera Memory] Failed to generate episodic memory reflection:', err);
-    return previousSummary || '';
+    return null;
   }
 }
 

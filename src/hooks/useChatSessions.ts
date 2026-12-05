@@ -160,16 +160,27 @@ export function useChatSessions(
     }
   }, [userId, activeSessionId]);
 
-  const updateSessionSummary = useCallback((summary: string, lastSummarizedIndex: number) => {
-    if (!userId || !activeSessionId) return;
+  const updateSessionSummary = useCallback((
+    summary: string,
+    lastSummarizedIndex: number,
+    targetSessionId?: string
+  ) => {
+    const sessionId = targetSessionId || activeSessionId;
+    if (!userId || !sessionId) return;
+
+    const existing = historyService.getSessions(userId).find((s) => s.id === sessionId);
+    if (!existing) return;
+    if (existing.messages.length < lastSummarizedIndex) return;
+    if ((existing.lastSummarizedIndex ?? 0) >= lastSummarizedIndex) return;
+
     const updatedSess = historyService.updateSessionSummary(
       userId,
-      activeSessionId,
+      sessionId,
       summary,
       lastSummarizedIndex
     );
     if (updatedSess) {
-      setSessions((prev) => prev.map((s) => (s.id === activeSessionId ? updatedSess : s)));
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? updatedSess : s)));
     }
   }, [userId, activeSessionId]);
 
