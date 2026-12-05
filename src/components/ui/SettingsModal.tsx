@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import type { ApiConfig, TtsMode, TtsNormalProvider, TtsJpProvider } from '../../types';
 import { X, Save, Settings2 } from 'lucide-react';
 import { validateApiKeyAndFetchModels } from '../../services/aiService';
@@ -98,11 +98,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isTestingAudio, setIsTestingAudio] = useState<'normal' | 'jp' | null>(null);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const validationRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      validationRequestIdRef.current += 1;
+    };
+  }, []);
 
   // Validation function
   const handleValidate = useCallback(async (targetUrl: string, targetKey: string, providerInfo: AiProviderInfo) => {
+    const requestId = ++validationRequestIdRef.current;
     const finalUrl = targetUrl || providerInfo.defaultBaseUrl;
-    if (!finalUrl.trim()) return;
+    if (!finalUrl.trim()) {
+      setValidationStatus('idle');
+      setValidationError(null);
+      return;
+    }
 
     if (providerInfo.requiresApiKey && !targetKey.trim()) {
       setValidationStatus('idle');
@@ -114,6 +127,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setValidationError(null);
 
     const result = await validateApiKeyAndFetchModels(finalUrl, targetKey);
+    if (requestId !== validationRequestIdRef.current) return;
 
     if (result.success) {
       setValidationStatus('valid');
@@ -129,14 +143,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } else {
       setValidationStatus('invalid');
       setValidationError(result.error || 'API Key validation failed.');
+      setAvailableModels([]);
+      setModelContextLengths({});
     }
   }, [model]);
 
   // Handle provider card click
   const handleSelectProvider = (provider: AiProviderInfo) => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    validationRequestIdRef.current += 1;
     setSelectedProviderId(provider.id);
     const newBaseUrl = provider.defaultBaseUrl;
     setBaseUrl(newBaseUrl);
+    setAvailableModels([]);
+    setModelContextLengths({});
 
     if (provider.id !== 'custom') {
       setModel(provider.defaultModel);
@@ -148,8 +168,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } else {
       setValidationStatus('idle');
       setValidationError(null);
-      setAvailableModels([]);
-      setModelContextLengths({});
     }
   };
 
@@ -159,8 +177,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
     if (!val.trim() && activeProvider.requiresApiKey) {
+      validationRequestIdRef.current += 1;
       setValidationStatus('idle');
       setValidationError(null);
+      setModelContextLengths({});
       return;
     }
 
@@ -173,6 +193,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleBaseUrlChange = (val: string) => {
     setBaseUrl(val);
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    validationRequestIdRef.current += 1;
+    setAvailableModels([]);
+    setModelContextLengths({});
+
+    if (!val.trim() && !activeProvider.defaultBaseUrl) {
+      setValidationStatus('idle');
+      setValidationError(null);
+      return;
+    }
+
     debounceTimerRef.current = setTimeout(() => {
       handleValidate(val, apiKey, activeProvider);
     }, 600);
