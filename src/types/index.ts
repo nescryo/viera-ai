@@ -44,6 +44,8 @@ export interface ApiConfig {
   apiKey: string;
   model: string;
   availableModels?: string[];
+  /** Optional map of model ID -> reported context window length (tokens) from `/models`. */
+  modelContextLengths?: Record<string, number>;
 
   // Optional legacy fields for backward compatibility
   /** @deprecated Legacy provider identifier. Use baseUrl and apiKey instead. */

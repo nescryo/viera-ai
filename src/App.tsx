@@ -1,11 +1,25 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { ChatMessage, Persona, ApiConfig, UserProfile } from './types';
 import { DEFAULT_CHARACTER_PACKAGE } from './characters/registry';
-import { sendStreamingChatMessage, parseResponseText, generateEpisodicMemory } from './services/aiService';
+import {
+  buildChatSystemPrompt,
+  generateEpisodicMemory,
+  normalizeBaseUrl,
+  parseResponseText,
+  sendStreamingChatMessage,
+} from './services/aiService';
+import {
+  MESSAGE_OVERHEAD_TOKENS,
+  estimateTextTokens,
+  getModelCalibration,
+  planCompaction,
+  resolveContextBudgets,
+} from './services/contextBudget';
 import { getProviderById, AI_PROVIDERS } from './data/aiProviders';
 import { getSavedView, saveView } from './services/viewStateService';
 import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGuestSession, GUEST_USER_ID } from './services/authService';
 import { isCloudSyncAvailable, isCloudSyncEnabled, setCloudSyncEnabled } from './services/chatSyncService';
+import { getSession } from './services/historyService';
 import { soundService } from './services/soundService';
 
 import { useToasts } from './hooks/useToasts';
@@ -98,6 +112,7 @@ export function App() {
       apiKey: '',
       model: initialProvider.defaultModel,
       availableModels: [],
+      modelContextLengths: {},
       ttsProvider: 'fish-audio',
       fishAudioApiKey: '',
       fishAudioReferenceId: '',
@@ -148,6 +163,7 @@ export function App() {
   } = useChatSessions(userProfile?.id, currentPersona.id, apiConfig.provider, cloudSyncEnabled, handleSyncError);
 
   const [isLoading, setIsLoading] = useState(false);
+  const compactingSessionsRef = useRef<Set<string>>(new Set());
 
   // 6. Global Keyboard Shortcuts (Esc to close active modal, Ctrl+K / Cmd+K for conversations)
   useEffect(() => {
@@ -218,8 +234,12 @@ export function App() {
     let updateFrameId: number | null = null;
     let latestText = '';
 
-    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    const targetSessionId = activeSessionId;
+    const currentSession =
+      (userProfile && targetSessionId ? getSession(userProfile.id, targetSessionId) : null) ||
+      sessions.find((s) => s.id === targetSessionId);
     const sessionSummary = currentSession?.summary;
+    const lastSummarizedIndex = currentSession?.lastSummarizedIndex;
     const sessionEmotion = currentSession?.currentEmotion || currentEmotion;
 
     sendStreamingChatMessage(
@@ -288,22 +308,57 @@ export function App() {
         soundService.playReceive();
         speakMessage(finalMsg, currentPersona, apiConfig);
 
-        // Background Episodic Memory Trigger (consolidates every 50 messages)
-        const allMessagesCount = contextMessages.length + 1;
-        const lastIdx = currentSession?.lastSummarizedIndex ?? 0;
-        if (userProfile && activeSessionId && allMessagesCount - lastIdx >= 50) {
-          const messagesToConsolidate = [...contextMessages, finalMsg];
-          generateEpisodicMemory(
-            messagesToConsolidate,
-            currentPersona,
-            apiConfig,
-            currentSession?.summary,
-            userProfile
-          ).then((newReflection) => {
-            if (newReflection && newReflection.trim()) {
-              updateSessionSummary(newReflection.trim(), messagesToConsolidate.length);
+        // Silent background rolling compaction (token-based)
+        if (userProfile && targetSessionId && !compactingSessionsRef.current.has(targetSessionId)) {
+          // Re-read the latest persisted session so we never plan compaction on a stale closure
+          // if an earlier compaction or cloud sync pull completed while this response streamed.
+          const latestSession = getSession(userProfile.id, targetSessionId);
+          if (latestSession) {
+            const latestSummary = latestSession.summary;
+            const latestLastSummarizedIndex = latestSession.lastSummarizedIndex;
+            const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
+            const model = (apiConfig.model || '').trim();
+            const calibration = getModelCalibration(normalizedBaseUrl, model);
+            const promptForBudget = buildChatSystemPrompt(
+              currentPersona,
+              apiConfig,
+              userProfile,
+              latestSummary,
+              finalEmotion
+            );
+            const systemPromptTokens =
+              estimateTextTokens(promptForBudget, calibration) + MESSAGE_OVERHEAD_TOKENS;
+            const budget = resolveContextBudgets({
+              apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+              systemPromptTokens,
+            });
+            const compactionPlan = planCompaction({
+              messages: latestSession.messages,
+              lastSummarizedIndex: latestLastSummarizedIndex,
+              budget,
+              calibration,
+            });
+
+            if (compactionPlan) {
+              compactingSessionsRef.current.add(targetSessionId);
+              generateEpisodicMemory(
+                compactionPlan.messagesToCompact,
+                currentPersona,
+                apiConfig,
+                latestSummary,
+                userProfile,
+                compactionPlan.maxInputTokens
+              )
+                .then((newReflection) => {
+                  if (newReflection) {
+                    updateSessionSummary(newReflection, compactionPlan.toIndex, targetSessionId);
+                  }
+                })
+                .finally(() => {
+                  compactingSessionsRef.current.delete(targetSessionId);
+                });
             }
-          });
+          }
         }
       },
       (err) => {
@@ -317,7 +372,8 @@ export function App() {
       },
       userProfile,
       sessionSummary,
-      sessionEmotion
+      sessionEmotion,
+      lastSummarizedIndex
     );
   };
 
