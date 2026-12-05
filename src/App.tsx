@@ -19,6 +19,7 @@ import { getProviderById, AI_PROVIDERS } from './data/aiProviders';
 import { getSavedView, saveView } from './services/viewStateService';
 import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGuestSession, GUEST_USER_ID } from './services/authService';
 import { isCloudSyncAvailable, isCloudSyncEnabled, setCloudSyncEnabled } from './services/chatSyncService';
+import { getSession } from './services/historyService';
 import { soundService } from './services/soundService';
 
 import { useToasts } from './hooks/useToasts';
@@ -234,7 +235,9 @@ export function App() {
     let latestText = '';
 
     const targetSessionId = activeSessionId;
-    const currentSession = sessions.find((s) => s.id === targetSessionId);
+    const currentSession =
+      (userProfile && targetSessionId ? getSession(userProfile.id, targetSessionId) : null) ||
+      sessions.find((s) => s.id === targetSessionId);
     const sessionSummary = currentSession?.summary;
     const lastSummarizedIndex = currentSession?.lastSummarizedIndex;
     const sessionEmotion = currentSession?.currentEmotion || currentEmotion;
@@ -307,46 +310,53 @@ export function App() {
 
         // Silent background rolling compaction (token-based)
         if (userProfile && targetSessionId && !compactingSessionsRef.current.has(targetSessionId)) {
-          const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
-          const model = (apiConfig.model || '').trim();
-          const calibration = getModelCalibration(normalizedBaseUrl, model);
-          const promptForBudget = buildChatSystemPrompt(
-            currentPersona,
-            apiConfig,
-            userProfile,
-            sessionSummary,
-            finalEmotion
-          );
-          const systemPromptTokens =
-            estimateTextTokens(promptForBudget, calibration) + MESSAGE_OVERHEAD_TOKENS;
-          const budget = resolveContextBudgets({
-            apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
-            systemPromptTokens,
-          });
-          const compactionPlan = planCompaction({
-            messages: next,
-            lastSummarizedIndex,
-            budget,
-            calibration,
-          });
-
-          if (compactionPlan) {
-            compactingSessionsRef.current.add(targetSessionId);
-            generateEpisodicMemory(
-              compactionPlan.messagesToCompact,
+          // Re-read the latest persisted session so we never plan compaction on a stale closure
+          // if an earlier compaction or cloud sync pull completed while this response streamed.
+          const latestSession = getSession(userProfile.id, targetSessionId);
+          if (latestSession) {
+            const latestSummary = latestSession.summary;
+            const latestLastSummarizedIndex = latestSession.lastSummarizedIndex;
+            const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
+            const model = (apiConfig.model || '').trim();
+            const calibration = getModelCalibration(normalizedBaseUrl, model);
+            const promptForBudget = buildChatSystemPrompt(
               currentPersona,
               apiConfig,
-              sessionSummary,
-              userProfile
-            )
-              .then((newReflection) => {
-                if (newReflection) {
-                  updateSessionSummary(newReflection, compactionPlan.toIndex, targetSessionId);
-                }
-              })
-              .finally(() => {
-                compactingSessionsRef.current.delete(targetSessionId);
-              });
+              userProfile,
+              latestSummary,
+              finalEmotion
+            );
+            const systemPromptTokens =
+              estimateTextTokens(promptForBudget, calibration) + MESSAGE_OVERHEAD_TOKENS;
+            const budget = resolveContextBudgets({
+              apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+              systemPromptTokens,
+            });
+            const compactionPlan = planCompaction({
+              messages: latestSession.messages,
+              lastSummarizedIndex: latestLastSummarizedIndex,
+              budget,
+              calibration,
+            });
+
+            if (compactionPlan) {
+              compactingSessionsRef.current.add(targetSessionId);
+              generateEpisodicMemory(
+                compactionPlan.messagesToCompact,
+                currentPersona,
+                apiConfig,
+                latestSummary,
+                userProfile
+              )
+                .then((newReflection) => {
+                  if (newReflection) {
+                    updateSessionSummary(newReflection, compactionPlan.toIndex, targetSessionId);
+                  }
+                })
+                .finally(() => {
+                  compactingSessionsRef.current.delete(targetSessionId);
+                });
+            }
           }
         }
       },
