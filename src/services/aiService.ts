@@ -415,7 +415,7 @@ export async function sendStreamingChatMessage(
         model,
         messages: [systemMessage, ...formattedHistory],
         temperature: 0.7,
-        max_tokens: 4096,
+        max_tokens: budget.outputReserveTokens,
         stream: true
       }),
       signal: controller.signal

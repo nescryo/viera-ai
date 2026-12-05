@@ -50,6 +50,8 @@ export type BudgetSource = 'model-metadata' | 'local-default' | 'cloud-default';
 export interface ContextBudget {
   totalBudget: number;
   historyBudget: number;
+  /** Effective completion token budget (`max_tokens`) scaled safely for small local models. */
+  outputReserveTokens: number;
   triggerTokens: number;
   compactionSliceTokens: number;
   detectedContextLength?: number;
@@ -214,7 +216,10 @@ export function resolveContextBudgets(input: {
   }
 
   // Keep output reserve proportional on small local models so history never gets squeezed out.
-  const effectiveOutputReserve = Math.min(outputReserveTokens, Math.floor(totalBudget * 0.35));
+  const effectiveOutputReserve = Math.max(
+    1,
+    Math.min(outputReserveTokens, Math.floor(totalBudget * 0.35))
+  );
   const safeSystemTokens = Math.max(0, Math.floor(systemPromptTokens));
   const historyBudget = Math.max(
     MIN_HISTORY_BUDGET_TOKENS,
@@ -224,6 +229,7 @@ export function resolveContextBudgets(input: {
   return {
     totalBudget,
     historyBudget,
+    outputReserveTokens: effectiveOutputReserve,
     triggerTokens: Math.floor(historyBudget * COMPACTION_TRIGGER_RATIO),
     compactionSliceTokens: Math.floor(historyBudget * COMPACTION_SLICE_RATIO),
     detectedContextLength,

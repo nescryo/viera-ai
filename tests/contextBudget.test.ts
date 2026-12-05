@@ -146,6 +146,7 @@ describe('resolveContextBudgets', () => {
     });
     expect(cloud.source).toBe('cloud-default');
     expect(cloud.totalBudget).toBe(DEFAULT_CLOUD_CONTEXT_BUDGET);
+    expect(cloud.outputReserveTokens).toBe(4_096);
 
     const local = resolveContextBudgets({
       apiConfig: { baseUrl: 'http://localhost:11434/v1', model: 'llama3', provider: 'ollama' },
@@ -153,8 +154,20 @@ describe('resolveContextBudgets', () => {
     });
     expect(local.source).toBe('local-default');
     expect(local.totalBudget).toBe(DEFAULT_LOCAL_CONTEXT_BUDGET);
-    // Output reserve is capped proportionally on small local models so history remains healthy
+    // Output reserve scales proportionally on small local models so prompt + max_tokens stays valid
+    expect(local.outputReserveTokens).toBe(Math.floor(DEFAULT_LOCAL_CONTEXT_BUDGET * 0.35));
     expect(local.historyBudget).toBeGreaterThanOrEqual(MIN_HISTORY_BUDGET_TOKENS);
+
+    const tiny4k = resolveContextBudgets({
+      apiConfig: {
+        baseUrl: 'http://localhost:1234/v1',
+        model: 'tiny-4k',
+        modelContextLengths: { 'tiny-4k': 4_096 },
+      },
+      systemPromptTokens: 800,
+    });
+    expect(tiny4k.outputReserveTokens).toBeLessThan(4_096);
+    expect(tiny4k.historyBudget + 800 + tiny4k.outputReserveTokens).toBeLessThanOrEqual(4_096);
   });
 });
 
