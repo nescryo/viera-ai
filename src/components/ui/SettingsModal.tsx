@@ -8,8 +8,11 @@ import { DEFAULT_CHARACTER_PACKAGE } from '../../characters/registry';
 import { AiSection, type ValidationStatus } from './settings/AiSection';
 import { VoiceEngineFields } from './settings/VoiceEngineFields';
 import { CloudSyncToggle } from './settings/CloudSyncToggle';
+import { MemorySection, type MemorySectionProps } from './settings/MemorySection';
 import './forms/forms.css';
 import './settings/settings.css';
+
+export type SettingsTab = 'chat' | 'voice' | 'memory';
 
 interface SettingsModalProps {
   apiConfig: ApiConfig;
@@ -17,20 +20,25 @@ interface SettingsModalProps {
   onClose: () => void;
   /** Cloud sync switch state. Omitted for guests or when Supabase is not configured. */
   cloudSync?: { enabled: boolean; onChange: (enabled: boolean) => void };
+  /** Initial tab to display when opening settings. Defaults to 'chat'. */
+  initialTab?: SettingsTab;
+  /** Saved Memory & Custom Lore props rendered inside the Memory tab. */
+  memory?: MemorySectionProps;
 }
-
-type SettingsTab = 'chat' | 'voice';
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'chat', label: 'Chat' },
   { id: 'voice', label: 'Voice' },
+  { id: 'memory', label: 'Memory' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   apiConfig,
   onSaveConfig,
   onClose,
-  cloudSync
+  cloudSync,
+  initialTab = 'chat',
+  memory
 }) => {
   // Determine initial provider from apiConfig
   const initialProvider = (() => {
@@ -331,8 +339,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isJapanese = ttsMode === 'japanese-dub';
 
   // Tabs: arrow keys / Home / End move between tabs (WAI-ARIA tabs pattern)
-  const [activeTab, setActiveTab] = useState<SettingsTab>('chat');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const current = SETTINGS_TABS.findIndex((t) => t.id === activeTab);
@@ -383,104 +395,127 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="settings-form">
-          <div
-            className="settings-modal-body"
-            role="tabpanel"
-            id={`settings-panel-${activeTab}`}
-            aria-labelledby={`settings-tab-${activeTab}`}
-          >
-            {activeTab === 'chat' && (
-            <AiSection
-              provider={activeProvider}
-              onSelectProvider={handleSelectProvider}
-              apiKey={apiKey}
-              onApiKeyChange={handleApiKeyChange}
-              validationStatus={validationStatus}
-              validationError={validationError}
-              baseUrl={baseUrl}
-              onBaseUrlChange={handleBaseUrlChange}
-              model={model}
-              onModelChange={setModel}
-              availableModels={availableModels}
-            />
-            )}
-
-            {activeTab === 'chat' && cloudSync && (
-              <CloudSyncToggle enabled={cloudSync.enabled} onChange={cloudSync.onChange} />
-            )}
-
-            {activeTab === 'voice' && (
-            <section className="settings-section">
-
-              <label className="settings-toggle-row">
-                <span className="settings-toggle-text">
-                  <span className="settings-toggle-title">Speak in Japanese</span>
-                  <span className="field-hint">Chat text stays in your language.</span>
-                </span>
-                <input
-                  type="checkbox"
-                  className="settings-switch"
-                  checked={isJapanese}
-                  onChange={(e) => setTtsMode(e.target.checked ? 'japanese-dub' : 'follow-chat')}
-                />
-              </label>
-
-              {isJapanese ? (
-                <VoiceEngineFields
-                  key="jp"
-                  variant="jp"
-                  provider={jpTtsProvider}
-                  onSelectProvider={(id: TtsJpProvider) => setJpTtsProvider(id)}
-                  apiKey={jpTtsApiKey}
-                  onApiKeyChange={setJpTtsApiKey}
-                  referenceId={jpTtsReferenceId}
-                  onReferenceIdChange={setJpTtsReferenceId}
-                  url={jpTtsUrl}
-                  onUrlChange={setJpTtsUrl}
-                  voice={jpTtsVoice}
-                  onVoiceChange={setJpTtsVoice}
-                  model={jpTtsModel}
-                  fishModel={jpTtsModel}
-                  onModelChange={setJpTtsModel}
-                  isTesting={isTestingAudio === 'jp'}
-                  onTest={() => handleTestVoice('jp')}
-                />
+        {activeTab === 'memory' ? (
+          <div className="settings-form">
+            <div
+              className="settings-modal-body"
+              role="tabpanel"
+              id="settings-panel-memory"
+              aria-labelledby="settings-tab-memory"
+            >
+              {memory ? (
+                <MemorySection {...memory} />
               ) : (
-                <VoiceEngineFields
-                  key="normal"
-                  variant="normal"
-                  provider={normalTtsProvider}
-                  onSelectProvider={handleSelectNormalEngine}
-                  apiKey={normalTtsApiKey}
-                  onApiKeyChange={setNormalTtsApiKey}
-                  referenceId={normalTtsReferenceId}
-                  onReferenceIdChange={setNormalTtsReferenceId}
-                  url={normalTtsUrl}
-                  onUrlChange={setNormalTtsUrl}
-                  voice={normalTtsVoice}
-                  onVoiceChange={setNormalTtsVoice}
-                  model={normalTtsModel}
-                  fishModel={normalFishModel}
-                  onModelChange={setNormalTtsModel}
-                  isTesting={isTestingAudio === 'normal'}
-                  onTest={() => handleTestVoice('normal')}
-                />
+                <p className="field-hint">Memory settings are unavailable.</p>
               )}
-            </section>
-            )}
-          </div>
+            </div>
 
-          <div className="modal-footer">
-            <button type="button" className="btn btn--secondary" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="btn btn--primary">
-              <Save size={16} />
-              <span>Save</span>
-            </button>
+            <div className="modal-footer">
+              <button type="button" className="btn btn--secondary" onClick={onClose}>
+                Close
+              </button>
+            </div>
           </div>
-        </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="settings-form">
+            <div
+              className="settings-modal-body"
+              role="tabpanel"
+              id={`settings-panel-${activeTab}`}
+              aria-labelledby={`settings-tab-${activeTab}`}
+            >
+              {activeTab === 'chat' && (
+              <AiSection
+                provider={activeProvider}
+                onSelectProvider={handleSelectProvider}
+                apiKey={apiKey}
+                onApiKeyChange={handleApiKeyChange}
+                validationStatus={validationStatus}
+                validationError={validationError}
+                baseUrl={baseUrl}
+                onBaseUrlChange={handleBaseUrlChange}
+                model={model}
+                onModelChange={setModel}
+                availableModels={availableModels}
+              />
+              )}
+
+              {activeTab === 'chat' && cloudSync && (
+                <CloudSyncToggle enabled={cloudSync.enabled} onChange={cloudSync.onChange} />
+              )}
+
+              {activeTab === 'voice' && (
+              <section className="settings-section">
+
+                <label className="settings-toggle-row">
+                  <span className="settings-toggle-text">
+                    <span className="settings-toggle-title">Speak in Japanese</span>
+                    <span className="field-hint">Chat text stays in your language.</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="settings-switch"
+                    checked={isJapanese}
+                    onChange={(e) => setTtsMode(e.target.checked ? 'japanese-dub' : 'follow-chat')}
+                  />
+                </label>
+
+                {isJapanese ? (
+                  <VoiceEngineFields
+                    key="jp"
+                    variant="jp"
+                    provider={jpTtsProvider}
+                    onSelectProvider={(id: TtsJpProvider) => setJpTtsProvider(id)}
+                    apiKey={jpTtsApiKey}
+                    onApiKeyChange={setJpTtsApiKey}
+                    referenceId={jpTtsReferenceId}
+                    onReferenceIdChange={setJpTtsReferenceId}
+                    url={jpTtsUrl}
+                    onUrlChange={setJpTtsUrl}
+                    voice={jpTtsVoice}
+                    onVoiceChange={setJpTtsVoice}
+                    model={jpTtsModel}
+                    fishModel={jpTtsModel}
+                    onModelChange={setJpTtsModel}
+                    isTesting={isTestingAudio === 'jp'}
+                    onTest={() => handleTestVoice('jp')}
+                  />
+                ) : (
+                  <VoiceEngineFields
+                    key="normal"
+                    variant="normal"
+                    provider={normalTtsProvider}
+                    onSelectProvider={handleSelectNormalEngine}
+                    apiKey={normalTtsApiKey}
+                    onApiKeyChange={setNormalTtsApiKey}
+                    referenceId={normalTtsReferenceId}
+                    onReferenceIdChange={setNormalTtsReferenceId}
+                    url={normalTtsUrl}
+                    onUrlChange={setNormalTtsUrl}
+                    voice={normalTtsVoice}
+                    onVoiceChange={setNormalTtsVoice}
+                    model={normalTtsModel}
+                    fishModel={normalFishModel}
+                    onModelChange={setNormalTtsModel}
+                    isTesting={isTestingAudio === 'normal'}
+                    onTest={() => handleTestVoice('normal')}
+                  />
+                )}
+              </section>
+              )}
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn--secondary" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn--primary">
+                <Save size={16} />
+                <span>Save</span>
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

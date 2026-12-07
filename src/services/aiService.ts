@@ -12,6 +12,14 @@ import {
   selectActiveMessages,
   truncateTextToTokenBudget,
 } from './contextBudget';
+import {
+  formatSavedMemoriesForPrompt,
+  resolveSavedMemoryTokenCap,
+} from './memory/memoryReconciler';
+import type { SavedMemoryItem } from './memory/memoryTypes';
+
+export type ChatPromptApiConfig = Pick<ApiConfig, 'ttsMode'> &
+  Partial<Pick<ApiConfig, 'baseUrl' | 'model' | 'provider' | 'modelContextLengths'>>;
 
 export interface StreamUsageInfo {
   promptTokens?: number;
@@ -250,15 +258,16 @@ export async function readSSEResponseStream(
 }
 
 /**
- * Builds the full chat system prompt for a persona, user profile, memory summary, and mood.
+ * Builds the full chat system prompt for a persona, user profile, saved memories, session summary, and mood.
  * Shared by both chat requests and token-budget compaction planning.
  */
 export function buildChatSystemPrompt(
   persona: Persona,
-  apiConfig: Pick<ApiConfig, 'ttsMode'>,
+  apiConfig: ChatPromptApiConfig,
   userProfile?: UserProfile | null,
   sessionSummary?: string,
-  currentEmotion?: string
+  currentEmotion?: string,
+  savedMemories?: readonly SavedMemoryItem[]
 ): string {
   const userName = getUserFormattedName(userProfile);
   let systemPrompt = '';
@@ -278,6 +287,31 @@ export function buildChatSystemPrompt(
   }
   if (userProfile?.bio?.trim()) {
     systemPrompt += `\nAbout the user: ${userProfile.bio.trim()}`;
+  }
+  if (savedMemories && savedMemories.length > 0) {
+    const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl || '');
+    const model = (apiConfig.model || '').trim();
+    const calibration =
+      normalizedBaseUrl && model ? getModelCalibration(normalizedBaseUrl, model) : 1;
+    const budget = resolveContextBudgets({
+      apiConfig: {
+        baseUrl: normalizedBaseUrl,
+        model,
+        provider: apiConfig.provider || '',
+        modelContextLengths: apiConfig.modelContextLengths,
+      },
+      systemPromptTokens: 0,
+    });
+    const savedMemoryTokenCap = resolveSavedMemoryTokenCap(budget.totalBudget);
+    const savedMemoriesBlock = formatSavedMemoriesForPrompt(
+      savedMemories,
+      userName,
+      savedMemoryTokenCap,
+      calibration
+    );
+    if (savedMemoriesBlock) {
+      systemPrompt += `\n\n${savedMemoriesBlock}`;
+    }
   }
   if (sessionSummary?.trim()) {
     systemPrompt += `\n\n[YOUR MEMORIES & SHARED EXPERIENCES WITH ${userName || 'THE USER'}]:\n${sessionSummary.trim()}\n(Naturally weave these shared memories, inside jokes, and mutual moments into your responses when relevant.)`;
@@ -351,7 +385,8 @@ export async function sendStreamingChatMessage(
   userProfile?: UserProfile | null,
   sessionSummary?: string,
   currentEmotion?: string,
-  lastSummarizedIndex?: number
+  lastSummarizedIndex?: number,
+  savedMemories?: readonly SavedMemoryItem[]
 ): Promise<void> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
@@ -363,10 +398,11 @@ export async function sendStreamingChatMessage(
 
   const systemPrompt = buildChatSystemPrompt(
     persona,
-    apiConfig,
+    { ...apiConfig, baseUrl: normalizedBaseUrl, model },
     userProfile,
     sessionSummary,
-    currentEmotion
+    currentEmotion,
+    savedMemories
   );
 
   // Token-based sliding context window: send unsummarized messages starting at `lastSummarizedIndex`
@@ -507,12 +543,12 @@ export async function generateEpisodicMemory(
     return null;
   }
 
-  const systemPrompt = `You are ${persona.name}. Consolidate your personal episodic memory of your conversations with ${userName}.
+  const systemPrompt = `You are ${persona.name}. Consolidate your personal episodic summary of this ongoing conversation session with ${userName}.
 
-Write in your own natural first-person voice, organized into concise structured notes so important details from long conversations are never lost.
+Write in your own natural first-person voice, organized into concise structured notes so important context from long sessions is never lost.
 
 Use these three compact sections (omit a section only if nothing applies):
-- About ${userName}: key facts, preferences, tastes, projects, and personal details they shared.
+- Current Session Context: what you and ${userName} have been working through, discussing, or experiencing in this session (avoid needlessly repeating permanent profile facts unless directly tied to the current thread).
 - Plans & Promises: ongoing topics, goals, commitments, or things you agreed to do together.
 - Shared Moments: memorable banter, recurring inside jokes, emotional moments, and relationship dynamics.
 

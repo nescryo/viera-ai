@@ -1,0 +1,567 @@
+/* ==========================================================================
+   MEMORY SECTION (Settings -> Memory tab)
+   Imported by MemorySection.tsx. Shares tokens (index.css), inputs/buttons
+   (forms/forms.css), and toggles/layout (settings/settings.css).
+   ========================================================================== */
+
+.memory-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Character context header */
+.memory-persona {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.memory-persona-avatar {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border-glass);
+}
+
+.memory-persona-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.memory-persona-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.memory-persona-tagline {
+  font-size: 0.78rem;
+  color: var(--text-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sub-tab segmented switcher */
+.memory-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--field-bg);
+}
+
+.memory-subtab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.memory-subtab:hover {
+  color: var(--text-normal);
+}
+
+.memory-subtab.active {
+  background: var(--accent-soft);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--text-normal);
+}
+
+.memory-subtab:focus-visible {
+  outline: 2px solid var(--accent-light) !important;
+  outline-offset: -2px !important;
+}
+
+.memory-subtab-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-subtab.active .memory-subtab-count {
+  background: rgba(99, 102, 241, 0.25);
+  color: var(--accent-light);
+}
+
+/* Toggles inside Memory use the primary iris accent instead of JP pink */
+.memory-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.memory-section .settings-switch:checked {
+  background: var(--accent);
+}
+
+.memory-section .settings-toggle-row.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.memory-section .settings-switch:disabled {
+  cursor: not-allowed;
+}
+
+/* Capacity meter */
+.memory-capacity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--field-bg);
+}
+
+.memory-capacity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.memory-capacity-label {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.memory-capacity-value {
+  color: var(--text-normal);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-capacity.is-warning .memory-capacity-value {
+  color: var(--accent-gold);
+}
+
+.memory-capacity.is-full .memory-capacity-value {
+  color: #fda4af;
+}
+
+.memory-capacity-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.memory-capacity-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.memory-capacity.is-warning .memory-capacity-fill {
+  background: var(--accent-gold);
+}
+
+.memory-capacity.is-full .memory-capacity-fill {
+  background: var(--accent-red);
+}
+
+/* Search + Add toolbar */
+.memory-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.memory-search-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+.memory-search-wrap .form-input {
+  padding-left: 32px;
+  padding-right: 32px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+.memory-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.memory-search-clear:hover {
+  color: var(--text-normal);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.memory-add-toggle-btn {
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Inline add / edit editor */
+.memory-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  background: rgba(99, 102, 241, 0.07);
+}
+
+.memory-editor-textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.memory-editor-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.memory-editor-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.memory-category-select {
+  width: auto;
+  min-width: 140px;
+  padding: 7px 32px 7px 10px;
+  font-size: 0.8rem;
+}
+
+.memory-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.memory-inline-btn {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+/* Scrollable saved memories list */
+.memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.memory-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.memory-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.memory-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+}
+
+.memory-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--field-bg);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.memory-card:hover {
+  border-color: var(--border-glass);
+  background: var(--field-bg-hover);
+}
+
+.memory-card.is-editing {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.memory-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.memory-card-content {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: var(--text-normal);
+  word-break: break-word;
+  flex: 1;
+}
+
+.memory-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.memory-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.memory-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-normal);
+}
+
+.memory-icon-btn.is-danger:hover {
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+}
+
+.memory-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.memory-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+}
+
+.memory-pill--profile {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.memory-pill--preference {
+  background: rgba(192, 132, 252, 0.14);
+  border-color: rgba(192, 132, 252, 0.28);
+  color: #d8b4fe;
+}
+
+.memory-pill--project {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.28);
+  color: #6ee7b7;
+}
+
+.memory-pill--relationship {
+  background: rgba(244, 114, 182, 0.14);
+  border-color: rgba(244, 114, 182, 0.28);
+  color: #f9a8d4;
+}
+
+.memory-pill--instruction {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+}
+
+.memory-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-subtle);
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+/* Empty state */
+.memory-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 28px 18px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-subtle);
+  background: var(--field-bg);
+}
+
+.memory-empty-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.memory-empty-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  max-width: 360px;
+}
+
+/* Clear all footer bar inside Saved Memories */
+.memory-clear-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.memory-clear-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.memory-clear-confirm-text {
+  font-size: 0.8rem;
+  color: #fda4af;
+  font-weight: 500;
+}
+
+.memory-clear-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Scenario & Lore sub-tab */
+.memory-lore-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.memory-subtitle {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.memory-word-count {
+  font-size: 0.75rem;
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-lore-textarea {
+  min-height: 180px;
+}
+
+.memory-lore-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.memory-lore-save-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.memory-lore-status {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.memory-lore-status.is-saved {
+  color: var(--accent-cyan);
+}
+
+.memory-lore-status.is-dirty {
+  color: var(--accent-gold);
+}
+
+@media (max-width: 540px) {
+  .memory-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .memory-add-toggle-btn {
+    width: 100%;
+  }
+}

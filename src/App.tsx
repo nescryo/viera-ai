@@ -21,20 +21,23 @@ import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGue
 import { isCloudSyncAvailable, isCloudSyncEnabled, setCloudSyncEnabled } from './services/chatSyncService';
 import { getSession } from './services/historyService';
 import { soundService } from './services/soundService';
+import { shouldEvaluateTurnForMemory } from './services/memory/memoryGate';
+import { extractSavedMemoryOperations } from './services/memory/memoryExtractor';
+import { summarizeMutationBatch } from './services/memory/memoryReconciler';
 
 import { useToasts } from './hooks/useToasts';
 import { useSpeechAudio } from './hooks/useSpeechAudio';
 import { useChatSessions } from './hooks/useChatSessions';
+import { useSavedMemories } from './hooks/useSavedMemories';
 import { useMobileViewport } from './hooks/useMobileViewport';
 
 import { Header } from './components/ui/Header';
 import { ChatOverlay } from './components/ui/ChatOverlay';
-import { SettingsModal } from './components/ui/SettingsModal';
+import { SettingsModal, type SettingsTab } from './components/ui/SettingsModal';
 import { LoginModal } from './components/ui/LoginModal';
 import { SetupOnboardingModal } from './components/ui/SetupOnboardingModal';
 import { ConversationHistoryModal } from './components/ui/ConversationHistoryModal';
 import { UserProfileModal } from './components/ui/UserProfileModal';
-import { AlternativeMemoryModal } from './components/ui/AlternativeMemoryModal';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/Toast';
 import type { MinigameId } from './data/minigames';
@@ -45,7 +48,7 @@ import { Scene } from './components/live2d/Scene';
 
 import './App.css';
 
-type ActiveModal = 'settings' | 'history' | 'profile' | 'alternativeMemory' | 'minigames' | null;
+type ActiveModal = 'settings' | 'history' | 'profile' | 'minigames' | null;
 
 export function App() {
   useMobileViewport();
@@ -76,6 +79,12 @@ export function App() {
 
   // 3. Consolidated Modal State (Replaces scattered boolean flags)
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('chat');
+
+  const openSettings = useCallback((tab: SettingsTab = 'chat') => {
+    setSettingsInitialTab(tab);
+    setActiveModal('settings');
+  }, []);
 
   // 4. API Gateway Configuration (loaded from localStorage, edited via Settings)
   const [apiConfig, setApiConfig] = useState<ApiConfig>(() => {
@@ -162,8 +171,36 @@ export function App() {
     updateSessionSummary
   } = useChatSessions(userProfile?.id, currentPersona.id, apiConfig.provider, cloudSyncEnabled, handleSyncError);
 
+  const {
+    memories: savedMemories,
+    settings: memorySettings,
+    updateSettings: updateMemorySettings,
+    addMemory,
+    editMemory,
+    deleteMemory,
+    clearCharacterMemories,
+    applyExtractedOperations,
+    undoMutationBatch,
+  } = useSavedMemories(userProfile?.id, currentPersona.id, cloudSyncEnabled, handleSyncError);
+
+  const savedMemoriesRef = useRef(savedMemories);
+  useEffect(() => {
+    savedMemoriesRef.current = savedMemories;
+  }, [savedMemories]);
+
+  const memorySettingsRef = useRef(memorySettings);
+  useEffect(() => {
+    memorySettingsRef.current = memorySettings;
+  }, [memorySettings]);
+
+  const activeMemoryContextRef = useRef({ userId: userProfile?.id, characterId: currentPersona.id });
+  useEffect(() => {
+    activeMemoryContextRef.current = { userId: userProfile?.id, characterId: currentPersona.id };
+  }, [userProfile?.id, currentPersona.id]);
+
   const [isLoading, setIsLoading] = useState(false);
   const compactingSessionsRef = useRef<Set<string>>(new Set());
+  const extractingMemoriesRef = useRef<Set<string>>(new Set());
 
   // 6. Global Keyboard Shortcuts (Esc to close active modal, Ctrl+K / Cmd+K for conversations)
   useEffect(() => {
@@ -241,6 +278,7 @@ export function App() {
     const sessionSummary = currentSession?.summary;
     const lastSummarizedIndex = currentSession?.lastSummarizedIndex;
     const sessionEmotion = currentSession?.currentEmotion || currentEmotion;
+    const activeSavedMemories = memorySettings.referenceSavedMemories ? savedMemories : undefined;
 
     sendStreamingChatMessage(
       contextMessages,
@@ -319,12 +357,16 @@ export function App() {
             const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
             const model = (apiConfig.model || '').trim();
             const calibration = getModelCalibration(normalizedBaseUrl, model);
+            const latestSavedMemories = memorySettingsRef.current.referenceSavedMemories
+              ? savedMemoriesRef.current
+              : undefined;
             const promptForBudget = buildChatSystemPrompt(
               currentPersona,
-              apiConfig,
+              { ...apiConfig, baseUrl: normalizedBaseUrl, model },
               userProfile,
               latestSummary,
-              finalEmotion
+              finalEmotion,
+              latestSavedMemories
             );
             const systemPromptTokens =
               estimateTextTokens(promptForBudget, calibration) + MESSAGE_OVERHEAD_TOKENS;
@@ -360,6 +402,74 @@ export function App() {
             }
           }
         }
+
+        // Silent background Saved Memory extraction (post-turn)
+        const latestMemSettings = memorySettingsRef.current;
+        if (
+          userProfile &&
+          targetSessionId &&
+          latestMemSettings.referenceSavedMemories &&
+          latestMemSettings.autoSaveMemories &&
+          !extractingMemoriesRef.current.has(targetSessionId)
+        ) {
+          const latestUserMsg = [...contextMessages].reverse().find((m) => m.sender === 'user');
+          const gate = shouldEvaluateTurnForMemory({
+            userText: latestUserMsg?.text || '',
+            assistantText: finalMsg.text,
+          });
+
+          if (gate.shouldRun) {
+            const recentMessages = next.slice(-4);
+            const targetUserId = userProfile.id;
+            const targetCharacterId = currentPersona.id;
+            extractingMemoriesRef.current.add(targetSessionId);
+
+            void extractSavedMemoryOperations({
+              recentMessages,
+              existingMemories: savedMemoriesRef.current,
+              persona: currentPersona,
+              apiConfig,
+              userProfile,
+            })
+              .then((ops) => {
+                if (ops.length === 0) return;
+                if (
+                  !memorySettingsRef.current.referenceSavedMemories ||
+                  !memorySettingsRef.current.autoSaveMemories
+                ) {
+                  return;
+                }
+                if (
+                  activeMemoryContextRef.current.userId !== targetUserId ||
+                  activeMemoryContextRef.current.characterId !== targetCharacterId
+                ) {
+                  return;
+                }
+                const batch = applyExtractedOperations(ops, targetSessionId);
+                if (!batch) return;
+                addToast('info', 'Memory updated', summarizeMutationBatch(batch), {
+                  durationMs: 7000,
+                  actions: [
+                    {
+                      label: 'Undo',
+                      onClick: () => {
+                        if (activeMemoryContextRef.current.userId !== targetUserId) return;
+                        undoMutationBatch(batch);
+                        addToast('success', 'Memory restored', 'Reverted the recent memory update.');
+                      },
+                    },
+                    {
+                      label: 'Manage',
+                      onClick: () => openSettings('memory'),
+                    },
+                  ],
+                });
+              })
+              .finally(() => {
+                extractingMemoriesRef.current.delete(targetSessionId);
+              });
+          }
+        }
       },
       (err) => {
         if (updateFrameId) {
@@ -373,7 +483,8 @@ export function App() {
       userProfile,
       sessionSummary,
       sessionEmotion,
-      lastSummarizedIndex
+      lastSummarizedIndex,
+      activeSavedMemories
     );
   };
 
@@ -488,13 +599,12 @@ export function App() {
       />
 
       <Header
-        onOpenSettings={() => setActiveModal('settings')}
+        onOpenSettings={() => openSettings('chat')}
         onOpenProfile={() => setActiveModal('profile')}
         userProfile={userProfile}
         currentEmotion={shownEmotion}
         onSelectEmotion={handleSelectEmotion}
         onOpenHistory={() => setActiveModal('history')}
-        onOpenLorebook={() => setActiveModal('alternativeMemory')}
         onOpenMinigames={() => setActiveModal('minigames')}
       />
 
@@ -551,19 +661,22 @@ export function App() {
             onSaveConfig={handleSaveConfig}
             onClose={() => setActiveModal(null)}
             cloudSync={canCloudSync ? { enabled: cloudSyncEnabled, onChange: handleToggleCloudSync } : undefined}
+            initialTab={settingsInitialTab}
+            memory={{
+              persona: currentPersona,
+              memories: savedMemories,
+              settings: memorySettings,
+              onUpdateSettings: updateMemorySettings,
+              onAddMemory: addMemory,
+              onEditMemory: editMemory,
+              onDeleteMemory: deleteMemory,
+              onClearAllMemories: clearCharacterMemories,
+              onSaveCustomLore: handleUpdateCustomLore,
+            }}
           />
         )}
 
-        {/* 4. Alternative Memory & Custom Lore Modal */}
-        {activeModal === 'alternativeMemory' && (
-          <AlternativeMemoryModal
-            persona={currentPersona}
-            onSaveCustomLore={handleUpdateCustomLore}
-            onClose={() => setActiveModal(null)}
-          />
-        )}
-
-        {/* 5. Conversation History Modal */}
+        {/* 4. Conversation History Modal */}
         {activeModal === 'history' && (
           <ConversationHistoryModal
             sessions={sessions}

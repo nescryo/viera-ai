@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Smile } from 'lucide-react';
+import { Smile } from 'lucide-react';
 import {
   EMOTION_REGISTRY,
   MODIFIER_REGISTRY,
@@ -12,17 +12,15 @@ import {
 interface ExpressionMenuProps {
   currentEmotion: string;
   onSelectEmotion: (emotion: string) => void;
-  onOpenLorebook: () => void;
 }
 
 /**
- * Header character menu: preview facial expressions and open Memory.
+ * Header expression menu: preview facial expressions, modifiers, and eye symbols.
  * Closes on outside click or Escape.
  */
 export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
   currentEmotion,
-  onSelectEmotion,
-  onOpenLorebook
+  onSelectEmotion
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -81,8 +79,8 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         aria-haspopup="true"
-        aria-label="Open character menu"
-        title="Expressions & Memory"
+        aria-label="Open expressions menu"
+        title="Expressions"
       >
         <Smile size={23} strokeWidth={2} />
       </button>
@@ -173,18 +171,6 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
             ))}
           </div>
           </div>
-          <div className="expression-dropdown-divider expression-dropdown-divider-section" />
-          <button
-            type="button"
-            className="emotion-test-btn character-menu-link"
-            onClick={() => {
-              setIsOpen(false);
-              onOpenLorebook();
-            }}
-          >
-            <BookOpen size={15} strokeWidth={1.75} />
-            Memory
-          </button>
         </div>
       )}
     </div>

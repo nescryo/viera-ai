@@ -11,7 +11,6 @@ interface HeaderProps {
   currentEmotion: string;
   onSelectEmotion: (emotion: string) => void;
   onOpenHistory: () => void;
-  onOpenLorebook: () => void;
   onOpenMinigames: () => void;
 }
 
@@ -22,7 +21,6 @@ export const Header: React.FC<HeaderProps> = ({
   currentEmotion,
   onSelectEmotion,
   onOpenHistory,
-  onOpenLorebook,
   onOpenMinigames
 }) => {
   return (
@@ -51,7 +49,6 @@ export const Header: React.FC<HeaderProps> = ({
           <ExpressionMenu
             currentEmotion={currentEmotion}
             onSelectEmotion={onSelectEmotion}
-            onOpenLorebook={onOpenLorebook}
           />
         </ErrorBoundary>
 
