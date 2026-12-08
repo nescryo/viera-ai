@@ -398,7 +398,6 @@ export function reconcileMemoryOperations(
   const createId = opts?.createId ?? createMemoryId;
   const maxPerCharacter = opts?.maxPerCharacter ?? MAX_SAVED_MEMORIES_PER_CHARACTER;
 
-  const previousItems = existingAllItems.map((item) => ({ ...item }));
   const otherItems = existingAllItems
     .filter((item) => item.characterId !== characterId)
     .map((item) => ({ ...item }));
@@ -407,9 +406,18 @@ export function reconcileMemoryOperations(
     .map((item) => ({ ...item }));
 
   const appliedOps: MemoryOperation[] = [];
+  const addedIds: string[] = [];
+  const addedIdSet = new Set<string>();
+  const previousById = new Map<string, SavedMemoryItem>();
   const deletedIds: string[] = [];
   let skippedCount = 0;
   let hitCapacity = false;
+
+  const recordPreviousIfOriginal = (item: SavedMemoryItem) => {
+    if (!previousById.has(item.id) && !addedIdSet.has(item.id)) {
+      previousById.set(item.id, { ...item });
+    }
+  };
 
   for (const op of ops) {
     if (op.op === 'delete') {
@@ -418,6 +426,7 @@ export function reconcileMemoryOperations(
         skippedCount += 1;
         continue;
       }
+      recordPreviousIfOriginal(charItems[idx]);
       charItems.splice(idx, 1);
       deletedIds.push(op.id);
       appliedOps.push({ op: 'delete', id: op.id });
@@ -441,6 +450,7 @@ export function reconcileMemoryOperations(
         skippedCount += 1;
         continue;
       }
+      recordPreviousIfOriginal(existing);
       charItems[idx] = {
         ...existing,
         content,
@@ -483,13 +493,15 @@ export function reconcileMemoryOperations(
         updatedAt: now,
       };
       charItems.unshift(newItem);
+      addedIds.push(newItem.id);
+      addedIdSet.add(newItem.id);
       appliedOps.push({ op: 'add', content, category });
     }
   }
 
   if (appliedOps.length === 0) {
     return {
-      nextAllItems: previousItems,
+      nextAllItems: existingAllItems.map((item) => ({ ...item })),
       batch: null,
       skippedCount,
       hitCapacity,
@@ -503,13 +515,51 @@ export function reconcileMemoryOperations(
     batch: {
       batchId: createId(),
       appliedOps,
-      previousItems,
+      addedIds,
+      previousAffectedItems: [...previousById.values()],
       deletedIds,
       timestamp: now,
     },
     skippedCount,
     hitCapacity,
   };
+}
+
+/**
+ * Reverts only the items added, updated, or deleted by `batch`, preserving any concurrent
+ * manual or automatic changes to unrelated memories made after the batch was applied.
+ */
+export function revertMemoryMutationBatch(
+  currentAllItems: readonly SavedMemoryItem[],
+  batch: MemoryMutationBatch,
+  undoTimestamp?: number
+): SavedMemoryItem[] {
+  const effectiveUndoTs = undoTimestamp ?? Math.max(Date.now(), batch.timestamp + 1);
+  const addedIdSet = new Set(batch.addedIds);
+  const restoredById = new Map<string, SavedMemoryItem>(
+    batch.previousAffectedItems.map((prev) => [
+      prev.id,
+      { ...prev, updatedAt: Math.max(prev.updatedAt, effectiveUndoTs) },
+    ])
+  );
+
+  const nextItems: SavedMemoryItem[] = [];
+  for (const item of currentAllItems) {
+    if (addedIdSet.has(item.id)) continue;
+    const restored = restoredById.get(item.id);
+    if (restored) {
+      nextItems.push(restored);
+      restoredById.delete(item.id);
+    } else {
+      nextItems.push({ ...item });
+    }
+  }
+
+  for (const restored of restoredById.values()) {
+    nextItems.push(restored);
+  }
+
+  return nextItems.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
 }
 
 /**

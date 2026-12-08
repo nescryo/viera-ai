@@ -5,6 +5,7 @@ import * as memorySync from '../services/memory/memorySyncService';
 import {
   containsSensitiveSecret,
   reconcileMemoryOperations,
+  revertMemoryMutationBatch,
 } from '../services/memory/memoryReconciler';
 import {
   DEFAULT_MEMORY_SETTINGS,
@@ -222,19 +223,8 @@ export function useSavedMemories(
   const undoMutationBatch = useCallback(
     (batch: MemoryMutationBatch) => {
       if (!userId) return;
-      const revertedIds = new Set<string>(batch.deletedIds);
-      for (const op of batch.appliedOps) {
-        if (op.op === 'update') {
-          revertedIds.add(op.id);
-        }
-      }
       const undoTimestamp = Math.max(Date.now(), batch.timestamp + 1);
-      const restored = batch.previousItems.map((item) =>
-        revertedIds.has(item.id)
-          ? { ...item, updatedAt: Math.max(item.updatedAt, undoTimestamp) }
-          : { ...item }
-      );
-      const restoredIds = new Set(restored.map((item) => item.id));
+      const restored = revertMemoryMutationBatch(allMemoriesRef.current, batch, undoTimestamp);
 
       if (userId !== GUEST_USER_ID) {
         // Cancel any pending cloud tombstones for memories that Undo just restored
@@ -243,16 +233,17 @@ export function useSavedMemories(
         }
 
         // Force restored items (previously deleted or updated) to re-push with bumped updatedAt
-        for (const id of revertedIds) {
-          pushedAtRef.current.delete(id);
+        for (const prev of batch.previousAffectedItems) {
+          pushedAtRef.current.delete(prev.id);
         }
 
         // If any newly added items from this batch had already been pushed before Undo, tombstone them remotely
-        const addedAlreadyPushed = allMemoriesRef.current
-          .filter((item) => !restoredIds.has(item.id) && pushedAtRef.current.has(item.id))
-          .map((item) => item.id);
+        const addedAlreadyPushed = batch.addedIds.filter((id) => pushedAtRef.current.has(id));
         if (addedAlreadyPushed.length > 0) {
           memorySync.addMemoryTombstones(userId, addedAlreadyPushed, undoTimestamp);
+          for (const id of addedAlreadyPushed) {
+            pushedAtRef.current.delete(id);
+          }
         }
       }
 

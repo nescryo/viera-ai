@@ -8,6 +8,7 @@ import {
   parseMemoryExtractorResponse,
   reconcileMemoryOperations,
   resolveSavedMemoryTokenCap,
+  revertMemoryMutationBatch,
   summarizeMutationBatch,
 } from '../src/services/memory/memoryReconciler';
 import {
@@ -154,7 +155,8 @@ describe('reconcileMemoryOperations', () => {
     );
 
     expect(result.batch).not.toBeNull();
-    expect(result.batch?.previousItems).toEqual([]);
+    expect(result.batch?.addedIds).toEqual(['id-1', 'id-2']);
+    expect(result.batch?.previousAffectedItems).toEqual([]);
     expect(result.batch?.deletedIds).toEqual([]);
     expect(result.batch?.appliedOps).toHaveLength(2);
     expect(result.skippedCount).toBe(1);
@@ -216,7 +218,8 @@ describe('reconcileMemoryOperations', () => {
 
     expect(result.skippedCount).toBe(2);
     expect(result.batch?.deletedIds).toEqual(['c1-b']);
-    expect(result.batch?.previousItems).toEqual(existing);
+    expect(result.batch?.addedIds).toEqual([]);
+    expect(result.batch?.previousAffectedItems).toEqual([existing[0], existing[1]]);
     expect(result.nextAllItems).toHaveLength(2);
     expect(result.nextAllItems.find((m) => m.id === 'c1-a')?.content).toBe(
       'Building Viera, a Live2D companion app'
@@ -256,6 +259,63 @@ describe('reconcileMemoryOperations', () => {
     expect(updateAndDelete.hitCapacity).toBe(false);
     expect(updateAndDelete.nextAllItems).toHaveLength(MAX_SAVED_MEMORIES_PER_CHARACTER - 1);
     expect(updateAndDelete.nextAllItems.find((m) => m.id === 'id-0')?.content).toBe('Updated fact zero');
+  });
+});
+
+describe('revertMemoryMutationBatch', () => {
+  it('reverts batch add, update, and delete while preserving concurrent additions, edits, and deletions', () => {
+    let idSeq = 0;
+    const createId = () => `batch-id-${++idSeq}`;
+    const initial = [
+      makeMemory('orig-update', 'Drinks latte every morning', { updatedAt: 100 }),
+      makeMemory('orig-delete', 'Plays Valorant on weekends', { updatedAt: 100 }),
+      makeMemory('unrelated-keep', 'Prefers dark mode', { updatedAt: 100 }),
+      makeMemory('unrelated-delete-later', 'Lives in Jakarta', { updatedAt: 100 }),
+    ];
+
+    const reconciled = reconcileMemoryOperations(
+      initial,
+      'deepseek-chan',
+      [
+        { op: 'add', category: 'profile', content: 'Prefers to be called Ari' },
+        { op: 'update', id: 'orig-update', content: 'Drinks black coffee without sugar' },
+        { op: 'delete', id: 'orig-delete' },
+      ],
+      { now: 5_000, createId }
+    );
+
+    expect(reconciled.batch).not.toBeNull();
+    const batch = reconciled.batch!;
+
+    // Simulate concurrent changes before Undo is clicked:
+    // 1. User manually adds a new memory
+    // 2. User manually deletes 'unrelated-delete-later'
+    // 3. User manually edits 'unrelated-keep'
+    const afterConcurrentChanges: SavedMemoryItem[] = [
+      ...reconciled.nextAllItems
+        .filter((item) => item.id !== 'unrelated-delete-later')
+        .map((item) =>
+          item.id === 'unrelated-keep'
+            ? { ...item, content: 'Prefers OLED dark mode', updatedAt: 6_000 }
+            : item
+        ),
+      makeMemory('manual-added', 'Uses NeoVim for TypeScript', { updatedAt: 6_500 }),
+    ];
+
+    const reverted = revertMemoryMutationBatch(afterConcurrentChanges, batch, 7_000);
+    const byId = new Map(reverted.map((item) => [item.id, item]));
+
+    // Batch addition removed, batch update & delete restored with bumped timestamp
+    expect(byId.has('batch-id-1')).toBe(false);
+    expect(byId.get('orig-update')?.content).toBe('Drinks latte every morning');
+    expect(byId.get('orig-update')?.updatedAt).toBe(7_000);
+    expect(byId.get('orig-delete')?.content).toBe('Plays Valorant on weekends');
+    expect(byId.get('orig-delete')?.updatedAt).toBe(7_000);
+
+    // Concurrent changes are intact
+    expect(byId.get('manual-added')?.content).toBe('Uses NeoVim for TypeScript');
+    expect(byId.get('unrelated-keep')?.content).toBe('Prefers OLED dark mode');
+    expect(byId.has('unrelated-delete-later')).toBe(false);
   });
 });
 
@@ -316,7 +376,8 @@ describe('summarizeMutationBatch', () => {
       summarizeMutationBatch({
         batchId: 'b1',
         appliedOps: [{ op: 'add', category: 'preference', content: 'Prefers black coffee' }],
-        previousItems: [],
+        addedIds: ['m-new'],
+        previousAffectedItems: [],
         deletedIds: [],
         timestamp: 1,
       })
@@ -329,7 +390,8 @@ describe('summarizeMutationBatch', () => {
           { op: 'update', id: 'm1', content: 'Updated fact' },
           { op: 'delete', id: 'm2' },
         ],
-        previousItems: [],
+        addedIds: [],
+        previousAffectedItems: [],
         deletedIds: ['m2'],
         timestamp: 2,
       })
@@ -339,7 +401,8 @@ describe('summarizeMutationBatch', () => {
       summarizeMutationBatch({
         batchId: 'b3',
         appliedOps: [{ op: 'delete', id: 'm1' }],
-        previousItems: [],
+        addedIds: [],
+        previousAffectedItems: [],
         deletedIds: ['m1'],
         timestamp: 3,
       })

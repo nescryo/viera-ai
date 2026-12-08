@@ -44,8 +44,10 @@ export type MemoryOperation =
 export interface MemoryMutationBatch {
   batchId: string;
   appliedOps: MemoryOperation[];
-  /** Snapshot of the character's memory list prior to applying the batch, used for deterministic Undo. */
-  previousItems: SavedMemoryItem[];
+  /** IDs created by `add` operations in this batch, removed on Undo. */
+  addedIds: string[];
+  /** Pre-mutation copies of only the items updated or deleted by this batch, used for delta Undo. */
+  previousAffectedItems: SavedMemoryItem[];
   /** IDs removed by this batch so Undo can clear pending cloud sync tombstones. */
   deletedIds: string[];
   timestamp: number;
