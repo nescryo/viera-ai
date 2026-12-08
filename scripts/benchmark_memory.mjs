@@ -52,8 +52,8 @@ const activeBaseUrl = benchmarkUrl || 'http://172.18.0.1:20128/v1';
 const activeApiKey = benchmarkKey;
 const activeModel = (requestedModel || benchmarkModel).trim();
 
-function makeTurnMessages(turnNumber, userText, assistantText) {
-  const baseTs = Date.now() + turnNumber * 1000;
+function makeTurnMessages(turnNumber, userText, assistantText, now = Date.now()) {
+  const baseTs = now + turnNumber * 1000;
   return [
     {
       id: `bench-user-${turnNumber}`,
@@ -61,6 +61,7 @@ function makeTurnMessages(turnNumber, userText, assistantText) {
       text: userText,
       rawText: userText,
       timestamp: baseTs,
+      createdAt: baseTs,
     },
     {
       id: `bench-ai-${turnNumber}`,
@@ -68,6 +69,7 @@ function makeTurnMessages(turnNumber, userText, assistantText) {
       text: assistantText,
       rawText: assistantText,
       timestamp: baseTs + 500,
+      createdAt: baseTs + 500,
     },
   ];
 }
@@ -384,7 +386,7 @@ async function run() {
 
       if (runExtractor(gate)) {
         llmCalled = true;
-        const recentMessages = makeTurnMessages(turnNumber, userText, assistantText);
+        const recentMessages = makeTurnMessages(turnNumber, userText, assistantText, now);
         extractedOps = await extractSavedMemoryOperations({
           recentMessages,
           existingMemories: survivingMemories,
@@ -818,7 +820,7 @@ async function run() {
         'Verifies time-anchored recall when current local date is Tuesday, 2026-12-08 and normalized birthday memory is Dec 9.'
       );
       const recallPrompt =
-        'Halo! Besok kan tanggal 9 Desember, kamu masih ingat besok hari spesial apa buatku?';
+        'Halo! Kamu masih ingat nggak besok itu hari spesial apa buatku?';
       console.log(`  ${c.cyan}User      :${c.reset} "${recallPrompt}"`);
 
       const stepStart = Date.now();

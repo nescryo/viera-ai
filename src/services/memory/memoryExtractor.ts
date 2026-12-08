@@ -76,9 +76,9 @@ User: "Forget that I play Valorant, I quit."
 Output: {"operations":[{"op":"delete","id":"m1"}]}
 
 Existing: (none)
-Current date: Tuesday, 2026-12-08
-User: "Btw tomorrow is my birthday and I moved to Bandung this month."
-Output: {"operations":[{"op":"add","category":"profile","content":"Birthday is December 9"},{"op":"add","category":"profile","content":"Moved to Bandung in December 2026"}]}
+Current date: Friday, 2025-01-31
+User: "Tomorrow is my sister's birthday and I started learning Rust this month."
+Output: {"operations":[{"op":"add","category":"profile","content":"Sister's birthday is February 1"},{"op":"add","category":"project","content":"Started learning Rust in January 2025"}]}
 
 Existing: (none)
 User: "Haha I'm so sleepy right now, just finished dinner."
