@@ -137,7 +137,7 @@ export function App() {
   const { toasts, addToast, removeToast } = useToasts();
   const { isSpeaking, activeSpeakingId, speakMessage, stopSpeaking } = useSpeechAudio();
 
-  // Cloud chat sync: opt-in per signed-in user, stored on this device
+  // Cloud sync (chats & saved memories): opt-in per signed-in user, stored on this device
   const canCloudSync = Boolean(userProfile && userProfile.id !== GUEST_USER_ID && isCloudSyncAvailable());
   const [, setCloudSyncVersion] = useState(0);
   const cloudSyncEnabled = canCloudSync && userProfile ? isCloudSyncEnabled(userProfile.id) : false;
@@ -151,7 +151,7 @@ export function App() {
     // One toast per minute at most, so a long outage does not flood the screen
     if (Date.now() - lastSyncErrorAt.current < 60_000) return;
     lastSyncErrorAt.current = Date.now();
-    addToast('error', 'Cloud sync failed', 'Chats are still saved on this device. Sync will retry on the next change.');
+    addToast('error', 'Cloud sync failed', 'Your chats and saved memories are still saved on this device. Sync will retry on the next change.');
   }, [addToast]);
   const {
     sessions,

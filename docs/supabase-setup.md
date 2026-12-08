@@ -4,13 +4,13 @@ Supabase is **optional** in Viera. You can skip this entire guide and use **Cont
 
 When Supabase is configured, **Email & Password** sign-in works with no OAuth secrets required. **GitHub** and **Google** OAuth are also optional; the sign-in modal automatically shows only the providers enabled on your Supabase instance.
 
-Chat history and profile preferences stay on your device by default. Signed-in users can optionally enable **Settings → Chat → Sync chats to the cloud**.
+Chat history, saved memories, and profile preferences stay on your device by default. Signed-in users can optionally enable **Settings → Chat → Sync chats & memories to the cloud**.
 
 ---
 
 ## Option A: Local Supabase with Docker (recommended after `git clone`)
 
-This runs a full local Supabase stack (Auth + Postgres + Studio) on your machine using [supabase/config.toml](../supabase/config.toml) and automatically applies the chat sync migration in [supabase/migrations/20261124000000_create_chat_sessions.sql](../supabase/migrations/20261124000000_create_chat_sessions.sql).
+This runs a full local Supabase stack (Auth + Postgres + Studio) on your machine using [supabase/config.toml](../supabase/config.toml) and automatically applies the sync migrations in [supabase/migrations/20261124000000_create_chat_sessions.sql](../supabase/migrations/20261124000000_create_chat_sessions.sql) and [supabase/migrations/20261207000000_create_saved_memories.sql](../supabase/migrations/20261207000000_create_saved_memories.sql).
 
 ### 1. Start local Supabase
 
@@ -120,14 +120,14 @@ Supabase enables the **Email** provider by default (Authentication → Sign In /
 
 Client secrets belong in the Supabase dashboard (or non-`VITE_` local env vars for Docker) only. Never put them in `VITE_` variables or commit them to the repo.
 
-### 6. Optional: Cloud chat sync
+### 6. Optional: Cloud chat & memory sync
 
-If you want your chat sessions to sync across devices when signed in:
+If you want your chat sessions and saved memories to sync across devices when signed in:
 
-1. Apply the `public.chat_sessions` table and Row-Level Security policy using either:
+1. Apply the `public.chat_sessions` and `public.saved_memories` tables and Row-Level Security policies using either:
    - Supabase CLI (`npx supabase link` then `npx supabase db push --remote`, or `npx supabase db push` on CLI v2), **or**
-   - Supabase Dashboard → **SQL Editor**, running [docs/supabase-chat-sync.sql](supabase-chat-sync.sql).
-2. Sign in to Viera, open **Settings → Chat**, and turn on **Sync chats to the cloud**.
+   - Supabase Dashboard → **SQL Editor**, running both [docs/supabase-chat-sync.sql](supabase-chat-sync.sql) and [docs/supabase-memory-sync.sql](supabase-memory-sync.sql).
+2. Sign in to Viera, open **Settings → Chat**, and turn on **Sync chats & memories to the cloud**.
 
 API keys and profile preferences remain stored locally on each device and are never synced to Supabase.
 
