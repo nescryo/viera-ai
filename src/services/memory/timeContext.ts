@@ -1,4 +1,4 @@
-import type { ChatSession } from '../../types';
+import type { ChatMessage, ChatSession } from '../../types';
 
 export type TimeOfDayPeriod = 'late night' | 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -9,6 +9,13 @@ export interface ChatTimeContext {
   lastInteractionAt?: number | null;
   /** True when Saved Memories, Custom Lorebook, or Session Summary already establish prior context. */
   hasPriorContext?: boolean;
+}
+
+export interface ResolveLastInteractionOptions {
+  /** Active session ID whose in-flight messages override stored messages (e.g. during Regenerate). */
+  activeSessionId?: string | null;
+  /** Messages in `activeSessionId` prior to the current pending user turn. */
+  activeSessionPriorMessages?: readonly Pick<ChatMessage, 'sender' | 'text' | 'createdAt'>[];
 }
 
 export const SESSION_GAP_THRESHOLD_MS = 6 * 60 * 60 * 1000;
@@ -84,24 +91,72 @@ export function formatRelativeMemoryAge(timestamp: number, now: number = Date.no
   return `${Math.floor(daysAgo / 365)} years ago`;
 }
 
+function resolveSessionInteractionTimestamp(
+  messages: readonly Pick<ChatMessage, 'sender' | 'text' | 'createdAt'>[],
+  fallbackUpdatedAt: number
+): number | null {
+  let latestCompletedAiTs: number | null = null;
+  let hasLegacyCompletedAi = false;
+  let hasAnyLegacyNonEmpty = false;
+  let hasAnyCreatedAt = false;
+
+  for (const msg of messages) {
+    const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    const hasTs =
+      typeof msg.createdAt === 'number' && Number.isFinite(msg.createdAt) && msg.createdAt > 0;
+    if (hasTs) {
+      hasAnyCreatedAt = true;
+    }
+    if (!text) continue;
+
+    if (msg.sender === 'ai') {
+      if (hasTs) {
+        latestCompletedAiTs =
+          latestCompletedAiTs === null ? msg.createdAt! : Math.max(latestCompletedAiTs, msg.createdAt!);
+      } else {
+        hasLegacyCompletedAi = true;
+      }
+    } else if (!hasTs) {
+      hasAnyLegacyNonEmpty = true;
+    }
+  }
+
+  if (latestCompletedAiTs !== null) {
+    return latestCompletedAiTs;
+  }
+  if (hasLegacyCompletedAi || (!hasAnyCreatedAt && hasAnyLegacyNonEmpty)) {
+    return Number.isFinite(fallbackUpdatedAt) && fallbackUpdatedAt > 0 ? fallbackUpdatedAt : null;
+  }
+  return null;
+}
+
 /**
- * Finds the most recent prior interaction timestamp across all non-empty sessions
- * belonging to `characterId`, or `null` if no prior messages exist.
+ * Finds the most recent completed interaction timestamp across all non-empty sessions
+ * belonging to `characterId`, or `null` if no prior completed interaction exists.
  */
 export function resolveLastInteractionTimestamp(
-  sessions: readonly Pick<ChatSession, 'characterId' | 'messages' | 'updatedAt'>[],
-  characterId: string
+  sessions: readonly (Pick<ChatSession, 'characterId' | 'messages' | 'updatedAt'> & { id?: string })[],
+  characterId: string,
+  options?: ResolveLastInteractionOptions
 ): number | null {
   if (!characterId) return null;
 
   let latest: number | null = null;
   for (const session of sessions) {
     if (session.characterId !== characterId) continue;
-    if (!Array.isArray(session.messages) || session.messages.length === 0) continue;
-    if (!Number.isFinite(session.updatedAt) || session.updatedAt <= 0) continue;
 
-    if (latest === null || session.updatedAt > latest) {
-      latest = session.updatedAt;
+    const usePriorOverride =
+      Boolean(options?.activeSessionId) &&
+      session.id === options?.activeSessionId &&
+      options?.activeSessionPriorMessages !== undefined;
+    const messages = usePriorOverride ? options!.activeSessionPriorMessages! : session.messages;
+    if (!Array.isArray(messages) || messages.length === 0) continue;
+
+    const sessionTs = resolveSessionInteractionTimestamp(messages, session.updatedAt);
+    if (sessionTs === null) continue;
+
+    if (latest === null || sessionTs > latest) {
+      latest = sessionTs;
     }
   }
   return latest;

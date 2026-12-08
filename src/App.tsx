@@ -268,9 +268,17 @@ export function App() {
 
     const requestNow = Date.now();
     const sessionsBeforeSend = userProfile ? getSessions(userProfile.id) : sessions;
+    const priorMessages =
+      contextMessages.length > 0 && contextMessages[contextMessages.length - 1].sender === 'user'
+        ? contextMessages.slice(0, -1)
+        : contextMessages;
     const lastInteractionAt = resolveLastInteractionTimestamp(
       sessionsBeforeSend,
-      currentPersona.id
+      currentPersona.id,
+      {
+        activeSessionId,
+        activeSessionPriorMessages: priorMessages,
+      }
     );
     const chatTimeContext = { now: requestNow, lastInteractionAt };
 
@@ -346,7 +354,8 @@ export function App() {
           jaText,
           emotions: emotions.length > 0 ? emotions : [finalEmotion],
           actions,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAt: Date.now()
         };
 
         const next = messagesWithPlaceholder.map((msg) => (msg.id === aiMsgId ? finalMsg : msg));
@@ -505,12 +514,14 @@ export function App() {
   const handleSendMessage = (text: string) => {
     if (!text.trim() || isLoading) return;
 
+    const now = Date.now();
     const userMsg: ChatMessage = {
-      id: Date.now().toString(),
+      id: now.toString(),
       sender: 'user',
       characterId: currentPersona.id,
       text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt: now
     };
 
     const updatedMessages = [...messages, userMsg];

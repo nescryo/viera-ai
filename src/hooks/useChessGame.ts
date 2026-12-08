@@ -150,12 +150,14 @@ export function useChessGame(options: UseChessGameOptions = {}): UseChessGame {
       const requestToken = preallocatedToken ?? ++llmTokenRef.current;
       const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+      const userNow = Date.now();
       const userTurnMsg: ChatMessage = {
-        id: `chess-${idTag}-${Date.now()}`,
+        id: `chess-${idTag}-${userNow}`,
         characterId: activePersona.id,
         sender: 'user',
         text: promptText,
-        timestamp: clock()
+        timestamp: clock(),
+        createdAt: userNow
       };
 
       if (persistUserText) {
@@ -193,15 +195,17 @@ export function useChessGame(options: UseChessGameOptions = {}): UseChessGame {
           if (clean) {
             const finalReaction = { text: clean, emotion: finalEmotion };
             setReaction(finalReaction);
+            const aiNow = Date.now();
             const aiMsg: ChatMessage = {
-              id: `chess-ai-${idTag}-${Date.now()}`,
+              id: `chess-ai-${idTag}-${aiNow}`,
               characterId: activePersona.id,
               sender: 'ai',
               text: clean,
               rawText: fullText,
               jaText: parsed.jaText ?? undefined,
               emotions: [finalEmotion],
-              timestamp: clock()
+              timestamp: clock(),
+              createdAt: aiNow
             };
             chessMessagesRef.current = trimChessContext([...chessMessagesRef.current, aiMsg]);
             optionsRef.current.onChatMessages?.([{ ...aiMsg, gameId: gameIdRef.current }]);

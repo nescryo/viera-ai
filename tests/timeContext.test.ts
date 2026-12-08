@@ -23,13 +23,17 @@ function makeLocalTime(
   return new Date(year, monthZeroBased, day, hour, minute, 0, 0).getTime();
 }
 
-function makeDummyMessage(id = 'msg-1'): ChatMessage {
+function makeDummyMessage(
+  id = 'msg-1',
+  overrides: Partial<ChatMessage> = {}
+): ChatMessage {
   return {
     id,
     sender: 'user',
     characterId: 'deepseek-chan',
     text: 'hello',
     timestamp: '14:00',
+    ...overrides,
   };
 }
 
@@ -82,7 +86,7 @@ describe('formatRelativeMemoryAge', () => {
 });
 
 describe('resolveLastInteractionTimestamp', () => {
-  it('picks latest updatedAt across non-empty sessions for the target character only', () => {
+  it('picks latest updatedAt across non-empty legacy sessions for the target character only', () => {
     const sessions: ChatSession[] = [
       makeSession({ id: 'empty', characterId: 'deepseek-chan', updatedAt: 9_999, messages: [] }),
       makeSession({ id: 'other-char', characterId: 'other-char', updatedAt: 8_888 }),
@@ -93,6 +97,81 @@ describe('resolveLastInteractionTimestamp', () => {
     expect(resolveLastInteractionTimestamp(sessions, 'deepseek-chan')).toBe(5_000);
     expect(resolveLastInteractionTimestamp(sessions, 'missing-char')).toBeNull();
     expect(resolveLastInteractionTimestamp([], 'deepseek-chan')).toBeNull();
+  });
+
+  it('prefers completed AI message createdAt over mutable session.updatedAt', () => {
+    const oldAiTs = 10_000;
+    const bumpedUpdatedAt = 99_000; // e.g. manual emotion switch or rename
+    const sessions: ChatSession[] = [
+      makeSession({
+        id: 'modern',
+        updatedAt: bumpedUpdatedAt,
+        messages: [
+          makeDummyMessage('u1', { sender: 'user', createdAt: 9_500 }),
+          makeDummyMessage('a1', { sender: 'ai', text: 'Hi!', createdAt: oldAiTs }),
+        ],
+      }),
+    ];
+
+    expect(resolveLastInteractionTimestamp(sessions, 'deepseek-chan')).toBe(oldAiTs);
+  });
+
+  it('ignores trailing user message and empty AI placeholder from a failed send', () => {
+    const oldAiTs = 10_000;
+    const failedUserTs = 90_000;
+    const sessions: ChatSession[] = [
+      makeSession({
+        id: 'retry',
+        updatedAt: failedUserTs + 50,
+        messages: [
+          makeDummyMessage('u1', { sender: 'user', createdAt: 9_000 }),
+          makeDummyMessage('a1', { sender: 'ai', text: 'Previous reply', createdAt: oldAiTs }),
+          makeDummyMessage('u2', { sender: 'user', text: 'Hello after 5 days', createdAt: failedUserTs }),
+          makeDummyMessage('a2', { sender: 'ai', text: '' }),
+        ],
+      }),
+    ];
+
+    expect(resolveLastInteractionTimestamp(sessions, 'deepseek-chan')).toBe(oldAiTs);
+
+    const firstFailedSessions: ChatSession[] = [
+      makeSession({
+        id: 'first-failed',
+        updatedAt: failedUserTs + 50,
+        messages: [
+          makeDummyMessage('u1', { sender: 'user', text: 'First hello', createdAt: failedUserTs }),
+          makeDummyMessage('a1', { sender: 'ai', text: '' }),
+        ],
+      }),
+    ];
+    expect(resolveLastInteractionTimestamp(firstFailedSessions, 'deepseek-chan')).toBeNull();
+  });
+
+  it('excludes regenerated AI reply via activeSessionPriorMessages override', () => {
+    const priorAiTs = 10_000;
+    const regeneratedAiTs = 90_000;
+    const priorMessages = [
+      makeDummyMessage('u1', { sender: 'user', createdAt: 9_000 }),
+      makeDummyMessage('a1', { sender: 'ai', text: 'Earlier reply', createdAt: priorAiTs }),
+    ];
+    const sessions: ChatSession[] = [
+      makeSession({
+        id: 'active-sess',
+        updatedAt: regeneratedAiTs,
+        messages: [
+          ...priorMessages,
+          makeDummyMessage('u2', { sender: 'user', text: 'New hello', createdAt: 89_500 }),
+          makeDummyMessage('a2', { sender: 'ai', text: 'Reply being regenerated', createdAt: regeneratedAiTs }),
+        ],
+      }),
+    ];
+
+    expect(
+      resolveLastInteractionTimestamp(sessions, 'deepseek-chan', {
+        activeSessionId: 'active-sess',
+        activeSessionPriorMessages: priorMessages,
+      })
+    ).toBe(priorAiTs);
   });
 });
 
