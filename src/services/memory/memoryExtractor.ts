@@ -5,6 +5,7 @@ import {
   buildShortIdMap,
   parseMemoryExtractorResponse,
 } from './memoryReconciler';
+import { formatCurrentDateAnchor } from './timeContext';
 import {
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
@@ -18,6 +19,7 @@ export interface ExtractSavedMemoryInput {
   persona: Pick<Persona, 'id' | 'name'>;
   apiConfig: Pick<ApiConfig, 'baseUrl' | 'apiKey' | 'model'>;
   userProfile?: Partial<UserProfile> | null;
+  now?: number;
   signal?: AbortSignal;
 }
 
@@ -25,8 +27,13 @@ const EXTRACTOR_TIMEOUT_MS = 30_000;
 const MAX_TRANSCRIPT_TOKENS = 2_000;
 const MAX_EXISTING_MEMORIES_TOKENS = 2_400;
 
-function buildExtractorSystemPrompt(personaName: string, userName: string): string {
+function buildExtractorSystemPrompt(
+  personaName: string,
+  userName: string,
+  currentDate: string
+): string {
   return `You are a background memory curator for ${personaName}, maintaining durable cross-session memories about ${userName}.
+Current local date: ${currentDate}.
 
 Return ONLY valid JSON in the exact format:
 {"operations": [...]}
@@ -49,6 +56,7 @@ Decision rules:
 3. MERGE overlapping or fragmented memories by emitting an "update" on one short ID plus a "delete" on the redundant short ID.
 4. DELETE an existing memory (using its short ID) when the user explicitly asks to forget it or revokes an earlier preference/fact.
 5. Return {"operations":[]} (NONE) for transient states ("I'm tired", "just ate lunch"), one-off technical questions, AI speculation not confirmed by the user, or sensitive secrets (passwords, API keys, tokens, card numbers).
+6. Normalize relative time references on durable facts (e.g., "tomorrow is my birthday", "moved here this month", "started last week") into concrete dates/months/years based on the current date (${currentDate}). Still ignore transient short-lived states ("tired today", "hungry right now").
 
 Examples:
 Existing:
@@ -68,6 +76,11 @@ User: "Forget that I play Valorant, I quit."
 Output: {"operations":[{"op":"delete","id":"m1"}]}
 
 Existing: (none)
+Current date: Tuesday, 2026-12-08
+User: "Btw tomorrow is my birthday and I moved to Bandung this month."
+Output: {"operations":[{"op":"add","category":"profile","content":"Birthday is December 9"},{"op":"add","category":"profile","content":"Moved to Bandung in December 2026"}]}
+
+Existing: (none)
 User: "Haha I'm so sleepy right now, just finished dinner."
 Output: {"operations":[]}`;
 }
@@ -80,7 +93,7 @@ Output: {"operations":[]}`;
 export async function extractSavedMemoryOperations(
   input: ExtractSavedMemoryInput
 ): Promise<MemoryOperation[]> {
-  const { recentMessages, existingMemories, persona, apiConfig, userProfile, signal } = input;
+  const { recentMessages, existingMemories, persona, apiConfig, userProfile, now, signal } = input;
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
   const model = (apiConfig.model || '').trim();
@@ -90,6 +103,7 @@ export async function extractSavedMemoryOperations(
   }
 
   const userName = getUserFormattedName(userProfile) || 'the user';
+  const currentDate = formatCurrentDateAnchor(now ?? Date.now());
   const calibration = getModelCalibration(normalizedBaseUrl, model);
   const { shortIdToRealId, realIdToShortId } = buildShortIdMap(existingMemories);
 
@@ -110,8 +124,8 @@ export async function extractSavedMemoryOperations(
     .join('\n');
   const transcript = truncateTextToTokenBudget(rawTranscript, MAX_TRANSCRIPT_TOKENS, calibration);
 
-  const systemPrompt = buildExtractorSystemPrompt(persona.name, userName);
-  const userPrompt = `Existing saved memories:\n${existingBlock}\n\nRecent conversation:\n${transcript}\n\nRespond with JSON only:`;
+  const systemPrompt = buildExtractorSystemPrompt(persona.name, userName, currentDate);
+  const userPrompt = `Current date: ${currentDate}\n\nExisting saved memories:\n${existingBlock}\n\nRecent conversation:\n${transcript}\n\nRespond with JSON only:`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), EXTRACTOR_TIMEOUT_MS);

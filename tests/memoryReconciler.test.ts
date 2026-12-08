@@ -415,33 +415,35 @@ describe('formatSavedMemoriesForPrompt', () => {
   });
 
   it('prioritizes instruction items first, then newest updatedAt, within token budget', () => {
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
+    const dayMs = 86_400_000;
     const items: SavedMemoryItem[] = [
       makeMemory('old-pref', 'Older preference item about movies and cinema', {
         category: 'preference',
-        updatedAt: 100,
+        updatedAt: now - 5 * dayMs,
       }),
       makeMemory('new-proj', 'Working on Viera Live2D companion application', {
         category: 'project',
-        updatedAt: 500,
+        updatedAt: now - dayMs,
       }),
       makeMemory('inst-1', 'Always reply concisely in Indonesian', {
         category: 'instruction',
-        updatedAt: 50,
+        updatedAt: now - 10 * 60_000,
       }),
     ];
 
-    const full = formatSavedMemoriesForPrompt(items, 'Ari', 600);
+    const full = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now);
     expect(full).toContain('[SAVED MEMORIES ABOUT ARI (FROM PREVIOUS CONVERSATIONS)]:');
-    const instIdx = full.indexOf('- (instruction) Always reply concisely in Indonesian');
-    const projIdx = full.indexOf('- (project) Working on Viera Live2D companion application');
-    const prefIdx = full.indexOf('- (preference) Older preference item about movies and cinema');
+    const instIdx = full.indexOf('- (instruction, today) Always reply concisely in Indonesian');
+    const projIdx = full.indexOf('- (project, yesterday) Working on Viera Live2D companion application');
+    const prefIdx = full.indexOf('- (preference, 5 days ago) Older preference item about movies and cinema');
     expect(instIdx).toBeGreaterThan(-1);
     expect(projIdx).toBeGreaterThan(instIdx);
     expect(prefIdx).toBeGreaterThan(projIdx);
 
     // Tight budget should keep instruction first and never exceed maxTokens
-    const tightBudget = 85;
-    const tight = formatSavedMemoriesForPrompt(items, 'Ari', tightBudget);
+    const tightBudget = 90;
+    const tight = formatSavedMemoriesForPrompt(items, 'Ari', tightBudget, 1, now);
     expect(tight).toContain('Always reply concisely in Indonesian');
     expect(estimateTextTokens(tight)).toBeLessThanOrEqual(tightBudget);
   });

@@ -16,6 +16,11 @@ import {
   formatSavedMemoriesForPrompt,
   resolveSavedMemoryTokenCap,
 } from './memory/memoryReconciler';
+import {
+  buildTimeContextPromptSection,
+  formatCurrentDateAnchor,
+  type ChatTimeContext,
+} from './memory/timeContext';
 import type { SavedMemoryItem } from './memory/memoryTypes';
 
 export type ChatPromptApiConfig = Pick<ApiConfig, 'ttsMode'> &
@@ -267,7 +272,8 @@ export function buildChatSystemPrompt(
   userProfile?: UserProfile | null,
   sessionSummary?: string,
   currentEmotion?: string,
-  savedMemories?: readonly SavedMemoryItem[]
+  savedMemories?: readonly SavedMemoryItem[],
+  timeContext?: ChatTimeContext
 ): string {
   const userName = getUserFormattedName(userProfile);
   let systemPrompt = '';
@@ -288,6 +294,7 @@ export function buildChatSystemPrompt(
   if (userProfile?.bio?.trim()) {
     systemPrompt += `\nAbout the user: ${userProfile.bio.trim()}`;
   }
+  systemPrompt += `\n\n${buildTimeContextPromptSection(timeContext)}`;
   if (savedMemories && savedMemories.length > 0) {
     const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl || '');
     const model = (apiConfig.model || '').trim();
@@ -307,7 +314,8 @@ export function buildChatSystemPrompt(
       savedMemories,
       userName,
       savedMemoryTokenCap,
-      calibration
+      calibration,
+      timeContext?.now
     );
     if (savedMemoriesBlock) {
       systemPrompt += `\n\n${savedMemoriesBlock}`;
@@ -386,7 +394,8 @@ export async function sendStreamingChatMessage(
   sessionSummary?: string,
   currentEmotion?: string,
   lastSummarizedIndex?: number,
-  savedMemories?: readonly SavedMemoryItem[]
+  savedMemories?: readonly SavedMemoryItem[],
+  timeContext?: ChatTimeContext
 ): Promise<void> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
@@ -402,7 +411,8 @@ export async function sendStreamingChatMessage(
     userProfile,
     sessionSummary,
     currentEmotion,
-    savedMemories
+    savedMemories,
+    timeContext
   );
 
   // Token-based sliding context window: send unsummarized messages starting at `lastSummarizedIndex`
@@ -531,12 +541,14 @@ export async function generateEpisodicMemory(
   apiConfig: ApiConfig,
   previousSummary?: string,
   userProfile?: UserProfile | null,
-  maxTranscriptTokens: number = MAX_SUMMARIZER_INPUT_TOKENS
+  maxTranscriptTokens: number = MAX_SUMMARIZER_INPUT_TOKENS,
+  now: number = Date.now()
 ): Promise<string | null> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
   const model = (apiConfig.model || '').trim();
   const userName = getUserFormattedName(userProfile) || 'the user';
+  const currentDate = formatCurrentDateAnchor(now);
 
   if (!normalizedBaseUrl || !model) {
     console.warn('[Viera Memory] Missing baseUrl or model for episodic memory generation.');
@@ -544,6 +556,7 @@ export async function generateEpisodicMemory(
   }
 
   const systemPrompt = `You are ${persona.name}. Consolidate your personal episodic summary of this ongoing conversation session with ${userName}.
+Current local date: ${currentDate}.
 
 Write in your own natural first-person voice, organized into concise structured notes so important context from long sessions is never lost.
 
@@ -556,6 +569,7 @@ Rules:
 * Keep each bullet concise and specific — prefer concrete relationship-relevant details over generic filler.
 * Do not invent, assume, or embellish facts that were not established in the transcript.
 * Preserve still-valid items from your existing memory; update or remove an old detail only when the new transcript clearly shows it changed or was resolved.
+* Anchor ongoing plans, deadlines, or dated events to concrete calendar dates/months based on the current date instead of stale relative words like "tomorrow" or "yesterday".
 * Skip trivial one-off small talk that will not matter later.
 * Stay compact (around 400-700 tokens total).
 

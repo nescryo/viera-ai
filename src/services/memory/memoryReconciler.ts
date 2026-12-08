@@ -1,5 +1,6 @@
 import { estimateTextTokens } from '../contextBudget';
 import { createMemoryId } from './memoryStorageService';
+import { formatRelativeMemoryAge } from './timeContext';
 import {
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
@@ -597,7 +598,8 @@ export function formatSavedMemoriesForPrompt(
   items: readonly SavedMemoryItem[],
   userName: string,
   maxTokens: number,
-  calibration = 1
+  calibration = 1,
+  now = Date.now()
 ): string {
   if (items.length === 0 || !Number.isFinite(maxTokens) || maxTokens <= 0) {
     return '';
@@ -626,7 +628,8 @@ export function formatSavedMemoriesForPrompt(
   let includeFooter = true;
 
   for (const item of sorted) {
-    const line = `- (${item.category}) ${item.content}`;
+    const ageLabel = formatRelativeMemoryAge(item.updatedAt, now);
+    const line = `- (${item.category}, ${ageLabel}) ${item.content}`;
     const candidate = [header, ...selectedLines, line, footer].join('\n');
     if (estimateTextTokens(candidate, calibration) <= safeMaxTokens) {
       selectedLines.push(line);

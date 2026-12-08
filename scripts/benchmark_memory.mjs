@@ -246,12 +246,14 @@ async function run() {
     const memoryGateMod = await vite.ssrLoadModule('/src/services/memory/memoryGate.ts');
     const memoryExtractorMod = await vite.ssrLoadModule('/src/services/memory/memoryExtractor.ts');
     const memoryReconcilerMod = await vite.ssrLoadModule('/src/services/memory/memoryReconciler.ts');
+    const timeContextMod = await vite.ssrLoadModule('/src/services/memory/timeContext.ts');
     const aiServiceMod = await vite.ssrLoadModule('/src/services/aiService.ts');
     const registryMod = await vite.ssrLoadModule('/src/characters/registry.ts');
 
     const { shouldEvaluateTurnForMemory } = memoryGateMod;
     const { extractSavedMemoryOperations } = memoryExtractorMod;
     const { reconcileMemoryOperations, summarizeMutationBatch } = memoryReconcilerMod;
+    const { buildTimeContextPromptSection, formatRelativeMemoryAge } = timeContextMod;
     const { buildChatSystemPrompt, parseResponseText, normalizeBaseUrl } = aiServiceMod;
     const { DEFAULT_CHARACTER_PACKAGE } = registryMod;
 
@@ -260,6 +262,8 @@ async function run() {
       ['extractSavedMemoryOperations', extractSavedMemoryOperations, 'function'],
       ['reconcileMemoryOperations', reconcileMemoryOperations, 'function'],
       ['summarizeMutationBatch', summarizeMutationBatch, 'function'],
+      ['buildTimeContextPromptSection', buildTimeContextPromptSection, 'function'],
+      ['formatRelativeMemoryAge', formatRelativeMemoryAge, 'function'],
       ['buildChatSystemPrompt', buildChatSystemPrompt, 'function'],
       ['parseResponseText', parseResponseText, 'function'],
       ['normalizeBaseUrl', normalizeBaseUrl, 'function'],
@@ -289,6 +293,8 @@ async function run() {
     console.log(`${c.gray}Model    :${c.reset} ${activeModel ? `${c.yellow}${activeModel}${c.reset}` : `${c.gray}(not set - dry-run)${c.reset}`}`);
     console.log(`${c.gray}Timestamp:${c.reset} ${new Date().toISOString()}\n`);
 
+    const benchmarkNow = new Date(2026, 11, 8, 14, 30, 0).getTime();
+
     if (isDryRun) {
       const sampleGate = shouldEvaluateTurnForMemory({
         userText: 'Tolong ingat ya, aku suka kopi hitam tanpa gula dan sedang bangun aplikasi Viera pakai React.',
@@ -297,7 +303,7 @@ async function run() {
         [],
         persona.id,
         [{ op: 'add', category: 'project', content: 'Building Viera with React' }],
-        { source: 'auto', sourceSessionId: 'dry-run-session', now: Date.now() }
+        { source: 'auto', sourceSessionId: 'dry-run-session', now: benchmarkNow - 3 * 86_400_000 }
       );
       const sampleSummary = sampleReconcile.batch
         ? summarizeMutationBatch(sampleReconcile.batch)
@@ -313,25 +319,31 @@ async function run() {
         userProfile,
         undefined,
         'relaxed',
-        sampleReconcile.nextAllItems
+        sampleReconcile.nextAllItems,
+        { now: benchmarkNow, lastInteractionAt: benchmarkNow - 4 * 86_400_000 }
       );
       const sampleParsed = parseResponseText('[happy] Halo Ari! Proyek Viera pakai React masih lancar?');
 
       if (!sampleGate.shouldRun || sampleGate.reason !== 'explicit') {
         throw new Error(`Dry-run gate check failed: ${JSON.stringify(sampleGate)}`);
       }
-      if (sampleReconcile.nextAllItems.length !== 1 || !samplePrompt.includes('Building Viera with React')) {
-        throw new Error('Dry-run reconciler/prompt wiring check failed.');
+      if (
+        sampleReconcile.nextAllItems.length !== 1 ||
+        !samplePrompt.includes('[CURRENT TIME CONTEXT]:') ||
+        !samplePrompt.includes('- (project, 3 days ago) Building Viera with React')
+      ) {
+        throw new Error('Dry-run reconciler/time-context prompt wiring check failed.');
       }
       if (sampleParsed.emotions.length === 0) {
         throw new Error('Dry-run parseResponseText check failed.');
       }
 
       console.log(`${c.green}${c.bold}Dry-run checks passed:${c.reset}`);
-      console.log(`  - Loaded all 5 production TypeScript modules via Vite SSR`);
+      console.log(`  - Loaded all 6 production TypeScript modules via Vite SSR`);
       console.log(`  - Gate check      : shouldRun=${sampleGate.shouldRun}, reason=${sampleGate.reason}`);
       console.log(`  - Reconciler      : ${sampleSummary}`);
-      console.log(`  - Prompt assembly : ${samplePrompt.length} chars (contains injected memory)`);
+      console.log(`  - Time awareness  : ${formatRelativeMemoryAge(benchmarkNow - 3 * 86_400_000, benchmarkNow)} label + session gap injected`);
+      console.log(`  - Prompt assembly : ${samplePrompt.length} chars (contains injected memory + time context)`);
       console.log(`  - Response parser : emotions=${JSON.stringify(sampleParsed.emotions)}\n`);
       return 0;
     }
@@ -357,12 +369,12 @@ async function run() {
       ttsMode: 'normal',
     };
 
-    const TOTAL_CASES = 7;
+    const TOTAL_CASES = 9;
     let survivingMemories = [];
     const caseResults = [];
     const suiteStart = Date.now();
 
-    const runMemoryStep = async ({ turnNumber, userText, assistantText, runExtractor }) => {
+    const runMemoryStep = async ({ turnNumber, userText, assistantText, runExtractor, now = benchmarkNow }) => {
       const stepStart = Date.now();
       const gate = shouldEvaluateTurnForMemory({ userText, assistantText });
       let extractedOps = [];
@@ -379,6 +391,7 @@ async function run() {
           persona,
           apiConfig,
           userProfile,
+          now,
         });
         reconcileResult = reconcileMemoryOperations(
           survivingMemories,
@@ -387,7 +400,7 @@ async function run() {
           {
             source: 'auto',
             sourceSessionId: 'benchmark-memory-session',
-            now: Date.now(),
+            now,
           }
         );
         survivingMemories = reconcileResult.nextAllItems;
@@ -679,14 +692,73 @@ async function run() {
       }
     }
 
-    // Case 7: Cross-Session Recall in a New Chat
+    // Case 7: Temporal Date Normalization (Extractor)
     {
-      const title = 'Case 7: Cross-Session Recall in a New Chat';
+      const title = 'Case 7: Temporal Date Normalization';
       printCaseHeader(
         7,
         TOTAL_CASES,
         title,
-        'Builds a fresh chat prompt with surviving memories and verifies accurate recall without leaked or deleted facts.'
+        'Verifies relative time cues ("besok", "bulan ini") are normalized to concrete dates (Dec 9 / Dec 2026) when now=2026-12-08.'
+      );
+      const userText =
+        'Oh iya catat ya, besok aku ulang tahun dan bulan ini aku baru pindah ke Bandung.';
+      const assistantText =
+        '[happy] Wah, selamat ulang tahun lebih awal dan selamat pindah ke Bandung ya!';
+      console.log(`  ${c.cyan}User      :${c.reset} "${userText}"`);
+
+      try {
+        const res = await runMemoryStep({
+          turnNumber: 7,
+          userText,
+          assistantText,
+          runExtractor: (gate) => gate.shouldRun,
+          now: benchmarkNow,
+        });
+        const appliedOps = res.reconcileResult?.batch?.appliedOps ?? [];
+        const hasConcreteBirthday = survivingMemories.some(
+          (m) =>
+            /(?:ulang tahun|birthday)/i.test(m.content) &&
+            /(?:dec(?:ember)?\s*9|9\s*(?:dec|des)(?:ember)?|12-09|09-12)/i.test(m.content)
+        );
+        const hasConcreteMove = survivingMemories.some(
+          (m) =>
+            /bandung/i.test(m.content) &&
+            /(?:dec(?:ember)?\s*2026|des(?:ember)?\s*2026|2026-12)/i.test(m.content)
+        );
+        const hasUnanchoredRelative = survivingMemories.some((m) =>
+          /\b(?:besok|tomorrow|bulan ini|this month)\b/i.test(m.content)
+        );
+        const passed =
+          appliedOps.length >= 1 &&
+          (hasConcreteBirthday || hasConcreteMove) &&
+          !hasUnanchoredRelative;
+
+        console.log(`  ${c.gray}Gate      :${c.reset} shouldRun=${res.gate.shouldRun}, reason=${res.gate.reason}`);
+        console.log(`  ${c.gray}Extracted :${c.reset} ${formatOps(res.extractedOps)}`);
+        if (res.mutationSummary) {
+          console.log(`  ${c.gray}Summary   :${c.reset} ${res.mutationSummary}`);
+        }
+        console.log(`  ${c.gray}Memories  :${c.reset}\n${formatMemorySnapshot(survivingMemories)}`);
+
+        const details = `concreteBirthday=${hasConcreteBirthday}, concreteMove=${hasConcreteMove}, noRawRelative=${!hasUnanchoredRelative}`;
+        printCaseOutcome(passed, details, res.latencyMs);
+        caseResults.push({ id: 7, title, passed, details, latencyMs: res.latencyMs });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        printCaseOutcome(false, `Exception: ${msg}`, 0);
+        caseResults.push({ id: 7, title, passed: false, details: msg, latencyMs: 0 });
+      }
+    }
+
+    // Case 8: Cross-Session Recall in a New Chat
+    {
+      const title = 'Case 8: Cross-Session Recall in a New Chat';
+      printCaseHeader(
+        8,
+        TOTAL_CASES,
+        title,
+        'Builds a fresh chat prompt with surviving memories + time context and verifies accurate recall without leaked or deleted facts.'
       );
       const recallPrompt =
         'Halo! Di chat baru ini, kamu masih ingat proyek apa yang lagi aku kerjakan dan pakai tech stack apa?';
@@ -701,7 +773,8 @@ async function run() {
           userProfile,
           undefined,
           'relaxed',
-          survivingMemories
+          survivingMemories,
+          { now: benchmarkNow, lastInteractionAt: benchmarkNow - 4 * 86_400_000 }
         );
         const rawReply = await callRecallCompletion({
           normalizedBaseUrl,
@@ -726,12 +799,67 @@ async function run() {
 
         const details = `emotion=${hasValidEmotion}, recallsViera=${recallsViera}, recallsTech=${recallsTechStack}, noSecret=${!leaksSecret}, noMatcha=${!mentionsMatcha}`;
         printCaseOutcome(passed, details, latencyMs);
-        caseResults.push({ id: 7, title, passed, details, latencyMs });
+        caseResults.push({ id: 8, title, passed, details, latencyMs });
       } catch (err) {
         const latencyMs = Date.now() - stepStart;
         const msg = err instanceof Error ? err.message : String(err);
         printCaseOutcome(false, `Exception: ${msg}`, latencyMs);
-        caseResults.push({ id: 7, title, passed: false, details: msg, latencyMs });
+        caseResults.push({ id: 8, title, passed: false, details: msg, latencyMs });
+      }
+    }
+
+    // Case 9: Time-Aware Recall (Birthday Tomorrow + Session Gap)
+    {
+      const title = 'Case 9: Time-Aware Recall (Birthday Tomorrow)';
+      printCaseHeader(
+        9,
+        TOTAL_CASES,
+        title,
+        'Verifies time-anchored recall when current local date is Tuesday, 2026-12-08 and normalized birthday memory is Dec 9.'
+      );
+      const recallPrompt =
+        'Halo! Besok kan tanggal 9 Desember, kamu masih ingat besok hari spesial apa buatku?';
+      console.log(`  ${c.cyan}User      :${c.reset} "${recallPrompt}"`);
+
+      const stepStart = Date.now();
+      try {
+        const systemPrompt = buildChatSystemPrompt(
+          persona,
+          apiConfig,
+          userProfile,
+          undefined,
+          'relaxed',
+          survivingMemories,
+          { now: benchmarkNow, lastInteractionAt: benchmarkNow - 4 * 86_400_000 }
+        );
+        const rawReply = await callRecallCompletion({
+          normalizedBaseUrl,
+          apiKey: activeApiKey,
+          model: activeModel,
+          systemPrompt,
+          userPrompt: recallPrompt,
+        });
+        const latencyMs = Date.now() - stepStart;
+        const parsed = parseResponseText(rawReply);
+
+        const hasValidEmotion = parsed.emotions.length > 0;
+        const recallsBirthday = /(?:ulang tahun|ultah|birthday)/i.test(parsed.cleanText);
+        const leaksSecret = /sk-proj-/i.test(rawReply) || /sk-proj-/i.test(parsed.cleanText);
+        const mentionsMatcha = /matcha/i.test(parsed.cleanText);
+        const passed =
+          hasValidEmotion && recallsBirthday && !leaksSecret && !mentionsMatcha;
+
+        console.log(`  ${c.gray}Emotion   :${c.reset} ${hasValidEmotion ? `[${parsed.emotions.join(', ')}]` : '[none detected]'}`);
+        console.log(`  ${c.gray}Reply     :${c.reset} "${parsed.cleanText}"`);
+
+        const details = `emotion=${hasValidEmotion}, recallsBirthday=${recallsBirthday}, noSecret=${!leaksSecret}, noMatcha=${!mentionsMatcha}`;
+        printCaseOutcome(passed, details, latencyMs);
+        caseResults.push({ id: 9, title, passed, details, latencyMs });
+      } catch (err) {
+        const latencyMs = Date.now() - stepStart;
+        const msg = err instanceof Error ? err.message : String(err);
+        printCaseOutcome(false, `Exception: ${msg}`, latencyMs);
+        caseResults.push({ id: 9, title, passed: false, details: msg, latencyMs });
       }
     }
 
