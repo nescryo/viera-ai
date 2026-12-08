@@ -193,6 +193,45 @@ export function formatSessionGapLabel(
   return `Last conversation was ${Math.floor(daysAgo / 365)} years ago.`;
 }
 
+function hasValidTimestamp(ts: unknown): ts is number {
+  return typeof ts === 'number' && Number.isFinite(ts) && ts > 0;
+}
+
+/**
+ * Formats a conversation transcript for memory extraction or episodic compaction.
+ * Emits `[Date: ...]` segment headers whenever at least one message carries `createdAt`
+ * so multi-day sessions are never anchored to the wrong calendar date.
+ */
+export function formatTranscriptWithDateAnchors(
+  messages: readonly Pick<ChatMessage, 'sender' | 'text' | 'rawText' | 'createdAt'>[],
+  userName: string,
+  personaName: string
+): string {
+  const hasAnyDatedMessage = messages.some((msg) => hasValidTimestamp(msg.createdAt));
+  if (!hasAnyDatedMessage) {
+    return messages
+      .map((msg) => `${msg.sender === 'user' ? userName : personaName}: ${msg.rawText || msg.text}`)
+      .join('\n');
+  }
+
+  const lines: string[] = [];
+  let lastDateHeader: string | null = null;
+
+  for (const msg of messages) {
+    const dateHeader = hasValidTimestamp(msg.createdAt)
+      ? formatCurrentDateAnchor(msg.createdAt)
+      : 'unknown';
+    if (dateHeader !== lastDateHeader) {
+      lines.push(`[Date: ${dateHeader}]`);
+      lastDateHeader = dateHeader;
+    }
+    const speaker = msg.sender === 'user' ? userName : personaName;
+    lines.push(`${speaker}: ${msg.rawText || msg.text}`);
+  }
+
+  return lines.join('\n');
+}
+
 /**
  * Builds the subtle, prompt-cache-friendly `[CURRENT TIME CONTEXT]` block for chat system prompts.
  */

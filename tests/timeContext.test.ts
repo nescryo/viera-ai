@@ -6,6 +6,7 @@ import {
   formatCurrentDateAnchor,
   formatRelativeMemoryAge,
   formatSessionGapLabel,
+  formatTranscriptWithDateAnchors,
   getTimeOfDayPeriod,
   resolveLastInteractionTimestamp,
 } from '../src/services/memory/timeContext';
@@ -223,5 +224,56 @@ describe('buildTimeContextPromptSection', () => {
       hasPriorContext: true,
     });
     expect(withPriorContext).not.toContain('First conversation');
+  });
+});
+
+describe('formatTranscriptWithDateAnchors', () => {
+  it('omits date headers when no messages carry createdAt', () => {
+    const messages = [
+      makeDummyMessage('u1', { sender: 'user', text: 'Hello' }),
+      makeDummyMessage('a1', { sender: 'ai', text: 'Hi there!' }),
+    ];
+
+    expect(formatTranscriptWithDateAnchors(messages, 'Ari', 'DeepSeek-chan')).toBe(
+      'Ari: Hello\nDeepSeek-chan: Hi there!'
+    );
+  });
+
+  it('emits one date header for single-day messages', () => {
+    const day = makeLocalTime(2026, 11, 8, 10, 0);
+    const messages = [
+      makeDummyMessage('u1', { sender: 'user', text: 'Morning!', createdAt: day }),
+      makeDummyMessage('a1', { sender: 'ai', text: 'Morning Ari!', createdAt: day + 60_000 }),
+    ];
+
+    expect(formatTranscriptWithDateAnchors(messages, 'Ari', 'DeepSeek-chan')).toBe(
+      '[Date: Tuesday, 2026-12-08]\nAri: Morning!\nDeepSeek-chan: Morning Ari!'
+    );
+  });
+
+  it('emits separate date headers across multi-day segments', () => {
+    const day1 = makeLocalTime(2026, 11, 1, 20, 0);
+    const day2 = makeLocalTime(2026, 11, 8, 14, 30);
+    const messages = [
+      makeDummyMessage('u1', { sender: 'user', text: 'Exam tomorrow!', createdAt: day1 }),
+      makeDummyMessage('a1', { sender: 'ai', text: 'Good luck!', createdAt: day1 + 5_000 }),
+      makeDummyMessage('u2', { sender: 'user', text: 'Back now.', createdAt: day2 }),
+    ];
+
+    expect(formatTranscriptWithDateAnchors(messages, 'Ari', 'DeepSeek-chan')).toBe(
+      '[Date: Tuesday, 2026-12-01]\nAri: Exam tomorrow!\nDeepSeek-chan: Good luck!\n[Date: Tuesday, 2026-12-08]\nAri: Back now.'
+    );
+  });
+
+  it('marks undated segments as [Date: unknown] when mixed with dated messages', () => {
+    const day2 = makeLocalTime(2026, 11, 8, 14, 30);
+    const messages = [
+      makeDummyMessage('u1', { sender: 'user', text: 'Legacy message' }),
+      makeDummyMessage('u2', { sender: 'user', text: 'Dated message', createdAt: day2 }),
+    ];
+
+    expect(formatTranscriptWithDateAnchors(messages, 'Ari', 'DeepSeek-chan')).toBe(
+      '[Date: unknown]\nAri: Legacy message\n[Date: Tuesday, 2026-12-08]\nAri: Dated message'
+    );
   });
 });

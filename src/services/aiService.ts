@@ -19,6 +19,7 @@ import {
 import {
   buildTimeContextPromptSection,
   formatCurrentDateAnchor,
+  formatTranscriptWithDateAnchors,
   type ChatTimeContext,
 } from './memory/timeContext';
 import type { SavedMemoryItem } from './memory/memoryTypes';
@@ -578,15 +579,13 @@ Rules:
 * Keep each bullet concise and specific — prefer concrete relationship-relevant details over generic filler.
 * Do not invent, assume, or embellish facts that were not established in the transcript.
 * Preserve still-valid items from your existing memory; update or remove an old detail only when the new transcript clearly shows it changed or was resolved.
-* Anchor ongoing plans, deadlines, or dated events to concrete calendar dates/months based on the current date instead of stale relative words like "tomorrow" or "yesterday".
+* Anchor ongoing plans, deadlines, or dated events to concrete calendar dates/months using each segment's [Date: ...] header when present (or ${currentDate} only when clearly from today). If a past message's date is unknown or ambiguous, do not guess a concrete calendar date—keep approximate wording instead.
 * Skip trivial one-off small talk that will not matter later.
 * Stay compact (around 400-700 tokens total).
 
 ${previousSummary?.trim() ? `Here is your existing memory. Merge the new transcript into it while preserving valid information:\n"""\n${previousSummary.trim()}\n"""` : ''}`;
 
-  const rawTranscript = messages
-    .map(m => `${m.sender === 'user' ? userName : persona.name}: ${m.rawText || m.text}`)
-    .join('\n');
+  const rawTranscript = formatTranscriptWithDateAnchors(messages, userName, persona.name);
   const calibration = getModelCalibration(normalizedBaseUrl, model);
   const conversationTranscript = truncateTextToTokenBudget(
     rawTranscript,

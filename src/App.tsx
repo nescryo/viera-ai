@@ -451,7 +451,7 @@ export function App() {
               persona: currentPersona,
               apiConfig,
               userProfile,
-              now: Date.now(),
+              now: requestNow,
             })
               .then((ops) => {
                 if (ops.length === 0) return;

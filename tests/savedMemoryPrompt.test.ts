@@ -429,4 +429,70 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(extractorSystem).toContain('Current local date: Tuesday, 2026-12-08.');
     expect(extractorUser).toContain('Current date: Tuesday, 2026-12-08');
   });
+
+  it('includes per-segment [Date: ...] headers and non-guessing rule for multi-day transcripts', async () => {
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"operations":[]}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const apiConfig: ApiConfig = {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key',
+      model: 'deepseek-chat',
+      ttsMode: 'follow-chat',
+    };
+
+    const day1 = new Date(2026, 11, 1, 20, 0, 0).getTime();
+    const day2 = new Date(2026, 11, 8, 14, 30, 0).getTime();
+    const multiDayMessages: ChatMessage[] = [
+      {
+        id: 'u1',
+        sender: 'user',
+        characterId: 'deepseek-chan',
+        text: 'Tomorrow is my exam!',
+        timestamp: '20:00',
+        createdAt: day1,
+      },
+      {
+        id: 'u2',
+        sender: 'user',
+        characterId: 'deepseek-chan',
+        text: 'Today I moved to Bandung.',
+        timestamp: '14:30',
+        createdAt: day2,
+      },
+    ];
+
+    await generateEpisodicMemory(multiDayMessages, basePersona, apiConfig, undefined, sampleUser, 2000, day2);
+    await extractSavedMemoryOperations({
+      recentMessages: multiDayMessages,
+      existingMemories: [],
+      persona: basePersona,
+      apiConfig,
+      userProfile: sampleUser,
+      now: day2,
+    });
+
+    expect(capturedBodies).toHaveLength(2);
+
+    const episodicSystem = capturedBodies[0].messages[0].content;
+    const episodicUser = capturedBodies[0].messages[1].content;
+    expect(episodicSystem).toContain('do not guess a concrete calendar date');
+    expect(episodicUser).toContain('[Date: Tuesday, 2026-12-01]');
+    expect(episodicUser).toContain('[Date: Tuesday, 2026-12-08]');
+
+    const extractorUser = capturedBodies[1].messages[1].content;
+    expect(extractorUser).toContain('[Date: Tuesday, 2026-12-01]');
+    expect(extractorUser).toContain('[Date: Tuesday, 2026-12-08]');
+  });
 });

@@ -5,7 +5,7 @@ import {
   buildShortIdMap,
   parseMemoryExtractorResponse,
 } from './memoryReconciler';
-import { formatCurrentDateAnchor } from './timeContext';
+import { formatCurrentDateAnchor, formatTranscriptWithDateAnchors } from './timeContext';
 import {
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
@@ -56,7 +56,7 @@ Decision rules:
 3. MERGE overlapping or fragmented memories by emitting an "update" on one short ID plus a "delete" on the redundant short ID.
 4. DELETE an existing memory (using its short ID) when the user explicitly asks to forget it or revokes an earlier preference/fact.
 5. Return {"operations":[]} (NONE) for transient states ("I'm tired", "just ate lunch"), one-off technical questions, AI speculation not confirmed by the user, or sensitive secrets (passwords, API keys, tokens, card numbers).
-6. Normalize relative time references on durable facts (e.g., "tomorrow is my birthday", "moved here this month", "started last week") into concrete dates/months/years based on the current date (${currentDate}). Still ignore transient short-lived states ("tired today", "hungry right now").
+6. Normalize relative time references on durable facts (e.g., "tomorrow is my birthday", "moved here this month", "started last week") into concrete dates/months/years using the message's [Date: ...] header when present, or the current date (${currentDate}) for today's messages. If a past message's date is unknown, do not guess a concrete date. Still ignore transient short-lived states ("tired today", "hungry right now").
 
 Examples:
 Existing:
@@ -119,9 +119,7 @@ export async function extractSavedMemoryOperations(
     calibration
   );
 
-  const rawTranscript = recentMessages
-    .map((msg) => `${msg.sender === 'user' ? userName : persona.name}: ${msg.rawText || msg.text}`)
-    .join('\n');
+  const rawTranscript = formatTranscriptWithDateAnchors(recentMessages, userName, persona.name);
   const transcript = truncateTextToTokenBudget(rawTranscript, MAX_TRANSCRIPT_TOKENS, calibration);
 
   const systemPrompt = buildExtractorSystemPrompt(persona.name, userName, currentDate);
