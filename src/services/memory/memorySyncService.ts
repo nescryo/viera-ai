@@ -157,6 +157,90 @@ export function clearMemoryTombstones(userId: string, ids: string[]): void {
   }
 }
 
+/**
+ * Finds local tombstones superseded by a newer remote edit or an equal/newer remote deletion
+ * so they can be cleared after an initial pull instead of overwriting newer remote state.
+ */
+export function findStaleTombstonesToClear(
+  remote: readonly RemoteSavedMemoryRow[],
+  tombstones: MemoryTombstones
+): MemoryTombstones {
+  const remoteById = new Map(remote.map((r) => [r.id, r]));
+  const stale: MemoryTombstones = {};
+
+  for (const [id, deletedAt] of Object.entries(tombstones)) {
+    const row = remoteById.get(id);
+    if (!row) continue;
+    if (row.deleted_at === null) {
+      if (Number(row.updated_at) > deletedAt) {
+        stale[id] = deletedAt;
+      }
+    } else if (Number(row.deleted_at) >= deletedAt) {
+      stale[id] = deletedAt;
+    }
+  }
+
+  return stale;
+}
+
+/**
+ * Clears local tombstones only if their recorded timestamp is less than or equal to the
+ * snapshot sent to Supabase, preserving any newer deletions made while a push was in-flight.
+ */
+export function clearMemoryTombstonesUpTo(
+  userId: string,
+  expectedTombstones: MemoryTombstones
+): void {
+  const entries = Object.entries(expectedTombstones);
+  if (!userId || entries.length === 0) return;
+
+  const current = getMemoryTombstones(userId);
+  let changed = false;
+  for (const [id, sentDeletedAt] of entries) {
+    if (current[id] !== undefined && current[id] <= sentDeletedAt) {
+      delete current[id];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+
+  try {
+    if (Object.keys(current).length === 0) {
+      localStorage.removeItem(getMemoryTombstonesKey(userId));
+    } else {
+      localStorage.setItem(getMemoryTombstonesKey(userId), JSON.stringify(current));
+    }
+  } catch {
+    // Ignore: tombstones are resent next time.
+  }
+}
+
+/**
+ * Builds deduplicated upsert rows for `(user_id, id)`. If the same `id` appears in both
+ * `items` and `tombstones`, the entry with the newer timestamp wins (`deletedAt >= updatedAt`
+ * keeps the tombstone) so Postgres never rejects an upsert for duplicate conflict keys.
+ */
+export function buildMemoryUpsertRows(
+  userId: string,
+  items: readonly SavedMemoryItem[],
+  tombstones: MemoryTombstones
+): Array<RemoteSavedMemoryRow & { user_id: string }> {
+  const byId = new Map<string, RemoteSavedMemoryRow>();
+
+  for (const item of items) {
+    byId.set(item.id, memoryToRow(item));
+  }
+
+  for (const [id, deletedAt] of Object.entries(tombstones)) {
+    const existing = byId.get(id);
+    if (!existing || deletedAt >= existing.updated_at) {
+      byId.set(id, tombstoneMemoryRow(id, deletedAt));
+    }
+  }
+
+  return [...byId.values()].map((row) => ({ ...row, user_id: userId }));
+}
+
 /** Saved memories worth uploading: non-empty content and changed since the last push. */
 export function selectMemoriesToPush(
   items: SavedMemoryItem[],
@@ -189,10 +273,7 @@ export async function pushMemoryChanges(
 ): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
-  const rows = [
-    ...items.map(memoryToRow),
-    ...Object.entries(tombstones).map(([id, deletedAt]) => tombstoneMemoryRow(id, deletedAt)),
-  ].map((row) => ({ ...row, user_id: userId }));
+  const rows = buildMemoryUpsertRows(userId, items, tombstones);
   if (rows.length === 0) return;
   const { error } = await supabase.from(TABLE).upsert(rows, { onConflict: 'user_id,id' });
   if (error) throw error;

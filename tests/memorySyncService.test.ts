@@ -10,7 +10,10 @@ import {
 } from '../src/services/memory/memoryStorageService';
 import {
   addMemoryTombstones,
+  buildMemoryUpsertRows,
   clearMemoryTombstones,
+  clearMemoryTombstonesUpTo,
+  findStaleTombstonesToClear,
   getMemoryTombstones,
   memoryToRow,
   mergeMemories,
@@ -135,6 +138,65 @@ describe('memory tombstones', () => {
     clearMemoryTombstones('u1', ['m2']);
     expect(getMemoryTombstones('u1')).toEqual({});
     expect(storage.has('viera_memory_sync_tombstones_u1')).toBe(false);
+  });
+
+  it('identifies stale tombstones superseded by newer remote edits or remote deletions', () => {
+    const remote = [
+      memoryToRow(memory('edited-newer', 300)),
+      memoryToRow(memory('edited-older', 150)),
+      tombstoneMemoryRow('deleted-newer', 260),
+      tombstoneMemoryRow('deleted-equal', 200),
+      tombstoneMemoryRow('deleted-older', 100),
+    ];
+    const tombstones = {
+      'edited-newer': 250,
+      'edited-older': 250,
+      'deleted-newer': 200,
+      'deleted-equal': 200,
+      'deleted-older': 200,
+      'missing-remote': 200,
+    };
+
+    expect(findStaleTombstonesToClear(remote, tombstones)).toEqual({
+      'edited-newer': 250,
+      'deleted-newer': 200,
+      'deleted-equal': 200,
+    });
+  });
+
+  it('clears only tombstones up to the pushed timestamp and preserves newer deletions', () => {
+    addMemoryTombstones('u1', ['m1'], 1_000);
+    addMemoryTombstones('u1', ['m2'], 2_000);
+
+    // Simulate m2 being re-deleted at t=3_000 while a push snapshot of { m1: 1_000, m2: 2_000 } was in-flight
+    const pushedSnapshot = { m1: 1_000, m2: 2_000 };
+    addMemoryTombstones('u1', ['m2'], 3_000);
+
+    clearMemoryTombstonesUpTo('u1', pushedSnapshot);
+    expect(getMemoryTombstones('u1')).toEqual({ m2: 3_000 });
+  });
+
+  it('deduplicates upsert rows when the same id exists in both items and tombstones', () => {
+    const liveNewer = memory('same-1', 500, { content: 'Restored newer' });
+    const liveOlder = memory('same-2', 300, { content: 'Stale live' });
+    const otherLive = memory('only-live', 400);
+
+    const rows = buildMemoryUpsertRows('user-1', [liveNewer, liveOlder, otherLive], {
+      'same-1': 450,
+      'same-2': 350,
+      'only-tombstone': 600,
+    });
+
+    const ids = rows.map((r) => r.id);
+    expect(new Set(ids).size).toBe(rows.length);
+
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get('same-1')?.deleted_at).toBeNull();
+    expect(byId.get('same-1')?.content).toBe('Restored newer');
+    expect(byId.get('same-2')?.deleted_at).toBe(350);
+    expect(byId.get('same-2')?.content).toBe('');
+    expect(byId.get('only-live')?.user_id).toBe('user-1');
+    expect(byId.get('only-tombstone')?.deleted_at).toBe(600);
   });
 });
 

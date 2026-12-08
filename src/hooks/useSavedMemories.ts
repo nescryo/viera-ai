@@ -272,11 +272,12 @@ export function useSavedMemories(
       .then((remote) => {
         if (cancelled) return;
         const local = memoryStorage.getSavedMemories(userId);
-        const merged = memorySync.mergeMemories(
-          local,
-          remote,
-          memorySync.getMemoryTombstones(userId)
-        );
+        const tombstones = memorySync.getMemoryTombstones(userId);
+        const merged = memorySync.mergeMemories(local, remote, tombstones);
+        const staleTombstones = memorySync.findStaleTombstonesToClear(remote, tombstones);
+        if (Object.keys(staleTombstones).length > 0) {
+          memorySync.clearMemoryTombstonesUpTo(userId, staleTombstones);
+        }
         for (const row of remote) {
           if (row.deleted_at === null) {
             pushedAtRef.current.set(row.id, Number(row.updated_at));
@@ -310,15 +311,24 @@ export function useSavedMemories(
       const tombstones = memorySync.getMemoryTombstones(userId);
       if (changed.length === 0 && Object.keys(tombstones).length === 0) return;
 
+      const targetPushedAt = pushedAtRef.current;
+
       memorySync
         .pushMemoryChanges(userId, changed, tombstones)
         .then(() => {
+          memorySync.clearMemoryTombstonesUpTo(userId, tombstones);
+          if (pushedAtRef.current !== targetPushedAt) return;
+
           for (const item of changed) {
-            pushedAtRef.current.set(item.id, item.updatedAt);
+            if (tombstones[item.id] !== undefined && tombstones[item.id] >= item.updatedAt) {
+              targetPushedAt.delete(item.id);
+            } else {
+              targetPushedAt.set(item.id, item.updatedAt);
+            }
           }
-          memorySync.clearMemoryTombstones(userId, Object.keys(tombstones));
         })
         .catch((error: unknown) => {
+          if (pushedAtRef.current !== targetPushedAt) return;
           console.warn('[Viera Memory Sync] Could not save memories to the cloud.', error);
           onSyncErrorRef.current?.(error);
         });
