@@ -16,6 +16,12 @@ import {
   formatSavedMemoriesForPrompt,
   resolveSavedMemoryTokenCap,
 } from './memory/memoryReconciler';
+import {
+  buildTimeContextPromptSection,
+  formatCurrentDateAnchor,
+  formatTranscriptWithDateAnchors,
+  type ChatTimeContext,
+} from './memory/timeContext';
 import type { SavedMemoryItem } from './memory/memoryTypes';
 
 export type ChatPromptApiConfig = Pick<ApiConfig, 'ttsMode'> &
@@ -267,7 +273,8 @@ export function buildChatSystemPrompt(
   userProfile?: UserProfile | null,
   sessionSummary?: string,
   currentEmotion?: string,
-  savedMemories?: readonly SavedMemoryItem[]
+  savedMemories?: readonly SavedMemoryItem[],
+  timeContext?: ChatTimeContext
 ): string {
   const userName = getUserFormattedName(userProfile);
   let systemPrompt = '';
@@ -288,6 +295,18 @@ export function buildChatSystemPrompt(
   if (userProfile?.bio?.trim()) {
     systemPrompt += `\nAbout the user: ${userProfile.bio.trim()}`;
   }
+  const hasCustomLore = Boolean(persona.customLore?.trim());
+  const hasPriorContext =
+    Boolean(timeContext?.hasPriorContext) ||
+    hasCustomLore ||
+    Boolean(savedMemories && savedMemories.length > 0) ||
+    Boolean(sessionSummary?.trim());
+  const effectiveTimeContext: ChatTimeContext = {
+    ...timeContext,
+    hasPriorContext,
+    hasCustomLore,
+  };
+
   if (savedMemories && savedMemories.length > 0) {
     const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl || '');
     const model = (apiConfig.model || '').trim();
@@ -307,7 +326,9 @@ export function buildChatSystemPrompt(
       savedMemories,
       userName,
       savedMemoryTokenCap,
-      calibration
+      calibration,
+      timeContext?.now,
+      hasCustomLore
     );
     if (savedMemoriesBlock) {
       systemPrompt += `\n\n${savedMemoriesBlock}`;
@@ -316,6 +337,8 @@ export function buildChatSystemPrompt(
   if (sessionSummary?.trim()) {
     systemPrompt += `\n\n[YOUR MEMORIES & SHARED EXPERIENCES WITH ${userName || 'THE USER'}]:\n${sessionSummary.trim()}\n(Naturally weave these shared memories, inside jokes, and mutual moments into your responses when relevant.)`;
   }
+
+  systemPrompt += `\n\n${buildTimeContextPromptSection(effectiveTimeContext)}`;
 
   const activeEmotion = currentEmotion?.trim() || 'relaxed';
   systemPrompt += `
@@ -386,7 +409,8 @@ export async function sendStreamingChatMessage(
   sessionSummary?: string,
   currentEmotion?: string,
   lastSummarizedIndex?: number,
-  savedMemories?: readonly SavedMemoryItem[]
+  savedMemories?: readonly SavedMemoryItem[],
+  timeContext?: ChatTimeContext
 ): Promise<void> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
@@ -402,7 +426,8 @@ export async function sendStreamingChatMessage(
     userProfile,
     sessionSummary,
     currentEmotion,
-    savedMemories
+    savedMemories,
+    timeContext
   );
 
   // Token-based sliding context window: send unsummarized messages starting at `lastSummarizedIndex`
@@ -531,12 +556,14 @@ export async function generateEpisodicMemory(
   apiConfig: ApiConfig,
   previousSummary?: string,
   userProfile?: UserProfile | null,
-  maxTranscriptTokens: number = MAX_SUMMARIZER_INPUT_TOKENS
+  maxTranscriptTokens: number = MAX_SUMMARIZER_INPUT_TOKENS,
+  now: number = Date.now()
 ): Promise<string | null> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
   const model = (apiConfig.model || '').trim();
   const userName = getUserFormattedName(userProfile) || 'the user';
+  const currentDate = formatCurrentDateAnchor(now);
 
   if (!normalizedBaseUrl || !model) {
     console.warn('[Viera Memory] Missing baseUrl or model for episodic memory generation.');
@@ -556,14 +583,13 @@ Rules:
 * Keep each bullet concise and specific — prefer concrete relationship-relevant details over generic filler.
 * Do not invent, assume, or embellish facts that were not established in the transcript.
 * Preserve still-valid items from your existing memory; update or remove an old detail only when the new transcript clearly shows it changed or was resolved.
+* Anchor ongoing plans, deadlines, or dated events to concrete calendar dates/months using each segment's [Date: ...] header when present (or the current local date provided below only when clearly from today). If a past message's date is unknown or ambiguous, do not guess a concrete calendar date—keep approximate wording instead.
 * Skip trivial one-off small talk that will not matter later.
 * Stay compact (around 400-700 tokens total).
 
 ${previousSummary?.trim() ? `Here is your existing memory. Merge the new transcript into it while preserving valid information:\n"""\n${previousSummary.trim()}\n"""` : ''}`;
 
-  const rawTranscript = messages
-    .map(m => `${m.sender === 'user' ? userName : persona.name}: ${m.rawText || m.text}`)
-    .join('\n');
+  const rawTranscript = formatTranscriptWithDateAnchors(messages, userName, persona.name);
   const calibration = getModelCalibration(normalizedBaseUrl, model);
   const conversationTranscript = truncateTextToTokenBudget(
     rawTranscript,
@@ -593,7 +619,7 @@ ${previousSummary?.trim() ? `Here is your existing memory. Merge the new transcr
         model,
         messages: [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: `Here is the older conversation segment to consolidate into your memory:\n\n${conversationTranscript}\n\nWrite your updated personal episodic memory now:` }
+          { role: 'user', content: `Current local date: ${currentDate}\n\nHere is the older conversation segment to consolidate into your memory:\n\n${conversationTranscript}\n\nWrite your updated personal episodic memory now:` }
         ],
         temperature: 0.3,
         max_tokens: 750,

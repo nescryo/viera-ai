@@ -3,8 +3,10 @@ import type { ApiConfig, ChatMessage, Persona, UserProfile } from '../src/types'
 import type { SavedMemoryItem } from '../src/services/memory/memoryTypes';
 import {
   buildChatSystemPrompt,
+  generateEpisodicMemory,
   sendStreamingChatMessage,
 } from '../src/services/aiService';
+import { extractSavedMemoryOperations } from '../src/services/memory/memoryExtractor';
 import {
   DEFAULT_CLOUD_CONTEXT_BUDGET,
   DEFAULT_LOCAL_CONTEXT_BUDGET,
@@ -107,14 +109,15 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     expect(promptEmpty).not.toContain('[SAVED MEMORIES ABOUT');
   });
 
-  it('injects Saved Memories after Lorebook, Character Baseline, and User Profile, and before Session Summary', () => {
+  it('injects Saved Memories and Session Summary before Time Context for cacheable prefix ordering', () => {
     const personaWithLore: Persona = {
       ...basePersona,
       customLore: 'We are partners running a midnight radio show.',
     };
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
     const memories: SavedMemoryItem[] = [
-      makeMemory('m1', 'Drinks black coffee without sugar', 'preference', 200),
-      makeMemory('m2', 'Always reply concisely in Indonesian', 'instruction', 100),
+      makeMemory('m1', 'Drinks black coffee without sugar', 'preference', now - 3 * 86_400_000),
+      makeMemory('m2', 'Always reply concisely in Indonesian', 'instruction', now - 60_000),
     ];
 
     const prompt = buildChatSystemPrompt(
@@ -128,12 +131,14 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
       sampleUser,
       'We planned the next broadcast episode.',
       'happy',
-      memories
+      memories,
+      { now, lastInteractionAt: now - 4 * 86_400_000 }
     );
 
     const loreIdx = prompt.indexOf('[USER-DEFINED SCENARIO & LOREBOOK - HIGHEST PRIORITY]:');
     const baselineIdx = prompt.indexOf('[CHARACTER BASELINE]:');
     const bioIdx = prompt.indexOf('About the user: Frontend engineer');
+    const timeIdx = prompt.indexOf('[CURRENT TIME CONTEXT]:');
     const savedIdx = prompt.indexOf('[SAVED MEMORIES ABOUT NESCRYO (FROM PREVIOUS CONVERSATIONS)]:');
     const summaryIdx = prompt.indexOf('[YOUR MEMORIES & SHARED EXPERIENCES WITH Nescryo]:');
     const narrativeIdx = prompt.indexOf('<narrative>...</narrative>');
@@ -144,11 +149,14 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     expect(bioIdx).toBeGreaterThan(baselineIdx);
     expect(savedIdx).toBeGreaterThan(bioIdx);
     expect(summaryIdx).toBeGreaterThan(savedIdx);
-    expect(narrativeIdx).toBeGreaterThan(summaryIdx);
+    expect(timeIdx).toBeGreaterThan(summaryIdx);
+    expect(narrativeIdx).toBeGreaterThan(timeIdx);
     expect(dubbingIdx).toBeGreaterThan(narrativeIdx);
 
+    expect(prompt).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
+    expect(prompt).toContain('- Last conversation was 4 days ago.');
     expect(prompt).toContain('- (instruction) Always reply concisely in Indonesian');
-    expect(prompt).toContain('- (preference) Drinks black coffee without sugar');
+    expect(prompt).toContain('- (preference, 3 days ago) Drinks black coffee without sugar');
     expect(prompt).toContain('the Lorebook takes precedence');
   });
 
@@ -206,18 +214,67 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     );
 
     const countInjectedItems = (prompt: string): number =>
-      (prompt.match(/^- \((?:profile|preference|project|relationship|instruction)\) /gm) ?? []).length;
+      (prompt.match(/^- \((?:instruction|(?:profile|preference|project|relationship), [^)]+)\) /gm) ?? []).length;
 
     const localCount = countInjectedItems(localPrompt);
     const cloudDefaultCount = countInjectedItems(cloudDefaultPrompt);
     const largeCloudCount = countInjectedItems(largeCloudPrompt);
 
     // Instruction memory must always survive tight local capping despite oldest timestamp
-    expect(localPrompt).toContain('- (instruction) Keep technical answers direct and concise');
+    expect(localPrompt).toMatch(/^- \(instruction\) Keep technical answers direct and concise/m);
+    expect(localPrompt).not.toContain('User-Defined Scenario & Lorebook');
     expect(localCount).toBeGreaterThan(0);
     expect(cloudDefaultCount).toBeGreaterThan(localCount);
     expect(largeCloudCount).toBeGreaterThan(cloudDefaultCount);
     expect(largeCloudCount).toBeLessThan(bulk.length);
+  });
+
+  it('omits "First conversation with this user." when Saved Memories, customLore, or sessionSummary exist', () => {
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
+
+    const trulyFirstPrompt = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    expect(trulyFirstPrompt).toContain('First conversation with this user.');
+
+    const withSavedMemories = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [makeMemory('m1', 'Drinks black coffee without sugar', 'preference', now - 14 * 86_400_000)],
+      { now, lastInteractionAt: null }
+    );
+    expect(withSavedMemories).not.toContain('First conversation with this user.');
+
+    const withCustomLore = buildChatSystemPrompt(
+      { ...basePersona, customLore: 'We have been co-hosts for years.' },
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    expect(withCustomLore).not.toContain('First conversation with this user.');
+
+    const withSummary = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      'Discussed Live2D rigging yesterday.',
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    expect(withSummary).not.toContain('First conversation with this user.');
   });
 });
 
@@ -291,7 +348,211 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     const secondSystem = capturedBodies[1].messages[0].content;
 
     expect(firstSystem).toContain('[SAVED MEMORIES ABOUT NESCRYO (FROM PREVIOUS CONVERSATIONS)]:');
-    expect(firstSystem).toContain('- (project) Building a Live2D companion app called Viera');
+    expect(firstSystem).toMatch(/^- \(project, [^)]+\) Building a Live2D companion app called Viera/m);
     expect(secondSystem).not.toContain('[SAVED MEMORIES ABOUT');
+  });
+
+  it('forwards timeContext to streaming chat, episodic compaction, and memory extractor prompts', async () => {
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      if (bodyStr.includes('"stream":false')) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"operations":[]}' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return makeMockSSEResponse('[happy] Hi!');
+    });
+
+    const apiConfig: ApiConfig = {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key',
+      model: 'deepseek-chat',
+      ttsMode: 'follow-chat',
+    };
+
+    const messages: ChatMessage[] = [
+      {
+        id: 'u1',
+        sender: 'user',
+        characterId: 'deepseek-chan',
+        text: 'Tomorrow is my birthday!',
+        timestamp: '14:30',
+      },
+    ];
+
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
+
+    await sendStreamingChatMessage(
+      messages,
+      basePersona,
+      apiConfig,
+      () => {},
+      () => {},
+      () => {},
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now, lastInteractionAt: now - 3 * 86_400_000 }
+    );
+
+    await generateEpisodicMemory(messages, basePersona, apiConfig, undefined, sampleUser, 2000, now);
+
+    await extractSavedMemoryOperations({
+      recentMessages: messages,
+      existingMemories: [],
+      persona: basePersona,
+      apiConfig,
+      userProfile: sampleUser,
+      now,
+    });
+
+    expect(capturedBodies).toHaveLength(3);
+
+    const chatSystem = capturedBodies[0].messages[0].content;
+    expect(chatSystem).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
+    expect(chatSystem).toContain('- Last conversation was 3 days ago.');
+
+    const episodicSystem = capturedBodies[1].messages[0].content;
+    const episodicUser = capturedBodies[1].messages[1].content;
+    expect(episodicSystem).not.toContain('Tuesday, 2026-12-08');
+    expect(episodicUser).toContain('Current local date: Tuesday, 2026-12-08');
+
+    const extractorSystem = capturedBodies[2].messages[0].content;
+    const extractorUser = capturedBodies[2].messages[1].content;
+    expect(extractorSystem).not.toContain('Tuesday, 2026-12-08');
+    expect(extractorUser).toContain('Current date: Tuesday, 2026-12-08');
+  });
+
+  it('includes per-segment [Date: ...] headers and non-guessing rule for multi-day transcripts', async () => {
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"operations":[]}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const apiConfig: ApiConfig = {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key',
+      model: 'deepseek-chat',
+      ttsMode: 'follow-chat',
+    };
+
+    const day1 = new Date(2026, 11, 1, 20, 0, 0).getTime();
+    const day2 = new Date(2026, 11, 8, 14, 30, 0).getTime();
+    const multiDayMessages: ChatMessage[] = [
+      {
+        id: 'u1',
+        sender: 'user',
+        characterId: 'deepseek-chan',
+        text: 'Tomorrow is my exam!',
+        timestamp: '20:00',
+        createdAt: day1,
+      },
+      {
+        id: 'u2',
+        sender: 'user',
+        characterId: 'deepseek-chan',
+        text: 'Today I moved to Bandung.',
+        timestamp: '14:30',
+        createdAt: day2,
+      },
+    ];
+
+    await generateEpisodicMemory(multiDayMessages, basePersona, apiConfig, undefined, sampleUser, 2000, day2);
+    await extractSavedMemoryOperations({
+      recentMessages: multiDayMessages,
+      existingMemories: [],
+      persona: basePersona,
+      apiConfig,
+      userProfile: sampleUser,
+      now: day2,
+    });
+
+    expect(capturedBodies).toHaveLength(2);
+
+    const episodicSystem = capturedBodies[0].messages[0].content;
+    const episodicUser = capturedBodies[0].messages[1].content;
+    expect(episodicSystem).toContain('do not guess a concrete calendar date');
+    expect(episodicUser).toContain('[Date: Tuesday, 2026-12-01]');
+    expect(episodicUser).toContain('[Date: Tuesday, 2026-12-08]');
+
+    const extractorUser = capturedBodies[1].messages[1].content;
+    expect(extractorUser).toContain('[Date: Tuesday, 2026-12-01]');
+    expect(extractorUser).toContain('[Date: Tuesday, 2026-12-08]');
+  });
+
+  it('includes updated dates on non-instruction existing memories and temporal categorization rules in extractor', async () => {
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"operations":[]}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const apiConfig: ApiConfig = {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key',
+      model: 'deepseek-chat',
+      ttsMode: 'follow-chat',
+    };
+
+    const existingUpdatedAt = new Date(2026, 9, 5, 10, 0, 0).getTime();
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
+
+    await extractSavedMemoryOperations({
+      recentMessages: [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Still working on Viera!',
+          timestamp: '14:30',
+          createdAt: now,
+        },
+      ],
+      existingMemories: [
+        makeMemory('mem-proj', 'Building Viera with React', 'project', existingUpdatedAt),
+        makeMemory('mem-inst', 'Reply concisely in Indonesian', 'instruction', existingUpdatedAt),
+      ],
+      persona: basePersona,
+      apiConfig,
+      userProfile: sampleUser,
+      now,
+    });
+
+    expect(capturedBodies).toHaveLength(1);
+    const extractorSystem = capturedBodies[0].messages[0].content;
+    const extractorUser = capturedBodies[0].messages[1].content;
+
+    expect(extractorSystem).toContain('Recurring annual dates');
+    expect(extractorSystem).toContain('Historical or ongoing milestones');
+    expect(extractorSystem).toContain('Significant upcoming deadlines/events');
+    expect(extractorUser).toContain('- [m1] (project, updated 2026-10-05) Building Viera with React');
+    expect(extractorUser).toContain('- [m2] (instruction) Reply concisely in Indonesian');
   });
 });

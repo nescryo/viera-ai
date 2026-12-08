@@ -19,11 +19,12 @@ import { getProviderById, AI_PROVIDERS } from './data/aiProviders';
 import { getSavedView, saveView } from './services/viewStateService';
 import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGuestSession, GUEST_USER_ID } from './services/authService';
 import { isCloudSyncAvailable, isCloudSyncEnabled, setCloudSyncEnabled } from './services/chatSyncService';
-import { getSession } from './services/historyService';
+import { getSession, getSessions } from './services/historyService';
 import { soundService } from './services/soundService';
 import { shouldEvaluateTurnForMemory } from './services/memory/memoryGate';
 import { extractSavedMemoryOperations } from './services/memory/memoryExtractor';
 import { summarizeMutationBatch } from './services/memory/memoryReconciler';
+import { resolveLastInteractionTimestamp } from './services/memory/timeContext';
 
 import { useToasts } from './hooks/useToasts';
 import { useSpeechAudio } from './hooks/useSpeechAudio';
@@ -265,6 +266,22 @@ export function App() {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
+    const requestNow = Date.now();
+    const sessionsBeforeSend = userProfile ? getSessions(userProfile.id) : sessions;
+    const priorMessages =
+      contextMessages.length > 0 && contextMessages[contextMessages.length - 1].sender === 'user'
+        ? contextMessages.slice(0, -1)
+        : contextMessages;
+    const lastInteractionAt = resolveLastInteractionTimestamp(
+      sessionsBeforeSend,
+      currentPersona.id,
+      {
+        activeSessionId,
+        activeSessionPriorMessages: priorMessages,
+      }
+    );
+    const chatTimeContext = { now: requestNow, lastInteractionAt };
+
     const messagesWithPlaceholder = [...contextMessages, placeholderAiMsg];
     syncMessagesToSession(messagesWithPlaceholder);
 
@@ -337,7 +354,8 @@ export function App() {
           jaText,
           emotions: emotions.length > 0 ? emotions : [finalEmotion],
           actions,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAt: Date.now()
         };
 
         const next = messagesWithPlaceholder.map((msg) => (msg.id === aiMsgId ? finalMsg : msg));
@@ -360,13 +378,15 @@ export function App() {
             const latestSavedMemories = memorySettingsRef.current.referenceSavedMemories
               ? savedMemoriesRef.current
               : undefined;
+            const compactionNow = Date.now();
             const promptForBudget = buildChatSystemPrompt(
               currentPersona,
               { ...apiConfig, baseUrl: normalizedBaseUrl, model },
               userProfile,
               latestSummary,
               finalEmotion,
-              latestSavedMemories
+              latestSavedMemories,
+              { now: compactionNow, lastInteractionAt }
             );
             const systemPromptTokens =
               estimateTextTokens(promptForBudget, calibration) + MESSAGE_OVERHEAD_TOKENS;
@@ -389,7 +409,8 @@ export function App() {
                 apiConfig,
                 latestSummary,
                 userProfile,
-                compactionPlan.maxInputTokens
+                compactionPlan.maxInputTokens,
+                compactionNow
               )
                 .then((newReflection) => {
                   if (newReflection) {
@@ -430,6 +451,7 @@ export function App() {
               persona: currentPersona,
               apiConfig,
               userProfile,
+              now: requestNow,
             })
               .then((ops) => {
                 if (ops.length === 0) return;
@@ -484,19 +506,22 @@ export function App() {
       sessionSummary,
       sessionEmotion,
       lastSummarizedIndex,
-      activeSavedMemories
+      activeSavedMemories,
+      chatTimeContext
     );
   };
 
   const handleSendMessage = (text: string) => {
     if (!text.trim() || isLoading) return;
 
+    const now = Date.now();
     const userMsg: ChatMessage = {
-      id: Date.now().toString(),
+      id: now.toString(),
       sender: 'user',
       characterId: currentPersona.id,
       text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt: now
     };
 
     const updatedMessages = [...messages, userMsg];

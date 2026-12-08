@@ -6,6 +6,11 @@ import {
   parseMemoryExtractorResponse,
 } from './memoryReconciler';
 import {
+  formatCurrentDateAnchor,
+  formatLocalIsoDate,
+  formatTranscriptWithDateAnchors,
+} from './timeContext';
+import {
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
   type MemoryOperation,
@@ -18,6 +23,7 @@ export interface ExtractSavedMemoryInput {
   persona: Pick<Persona, 'id' | 'name'>;
   apiConfig: Pick<ApiConfig, 'baseUrl' | 'apiKey' | 'model'>;
   userProfile?: Partial<UserProfile> | null;
+  now?: number;
   signal?: AbortSignal;
 }
 
@@ -25,7 +31,10 @@ const EXTRACTOR_TIMEOUT_MS = 30_000;
 const MAX_TRANSCRIPT_TOKENS = 2_000;
 const MAX_EXISTING_MEMORIES_TOKENS = 2_400;
 
-function buildExtractorSystemPrompt(personaName: string, userName: string): string {
+function buildExtractorSystemPrompt(
+  personaName: string,
+  userName: string
+): string {
   return `You are a background memory curator for ${personaName}, maintaining durable cross-session memories about ${userName}.
 
 Return ONLY valid JSON in the exact format:
@@ -49,10 +58,16 @@ Decision rules:
 3. MERGE overlapping or fragmented memories by emitting an "update" on one short ID plus a "delete" on the redundant short ID.
 4. DELETE an existing memory (using its short ID) when the user explicitly asks to forget it or revokes an earlier preference/fact.
 5. Return {"operations":[]} (NONE) for transient states ("I'm tired", "just ate lunch"), one-off technical questions, AI speculation not confirmed by the user, or sensitive secrets (passwords, API keys, tokens, card numbers).
+6. Normalize relative time references on durable facts using the message's [Date: ...] header when present, or the Current date provided below for today's messages (if a past message's date is unknown, do not guess a concrete date):
+   - Recurring annual dates (birthdays, anniversaries): store month & day without year (e.g., "Birthday is December 9").
+   - Historical or ongoing milestones (moving cities, starting a job/project): store month & year (e.g., "Moved to Bandung in December 2026").
+   - Significant upcoming deadlines/events (exams, interviews, launches): store the concrete date, and update or delete them once a later conversation shows they passed or were resolved.
+   Still ignore transient short-lived states ("tired today", "hungry right now").
+7. Keep memory phrasing concise and consistent in language with existing memories (or the user's primary language in this turn) so updates and deduplication stay clean.
 
 Examples:
 Existing:
-- [m1] (preference) Drinks latte every morning
+- [m1] (preference, updated 2025-01-10) Drinks latte every morning
 User: "Actually I switched to black coffee without sugar now, and please call me Ari."
 Output: {"operations":[{"op":"update","id":"m1","category":"preference","content":"Drinks black coffee without sugar"},{"op":"add","category":"profile","content":"Prefers to be called Ari"}]}
 
@@ -68,6 +83,11 @@ User: "Forget that I play Valorant, I quit."
 Output: {"operations":[{"op":"delete","id":"m1"}]}
 
 Existing: (none)
+Current date: Friday, 2025-01-31
+User: "Tomorrow is my sister's birthday and I started learning Rust this month."
+Output: {"operations":[{"op":"add","category":"profile","content":"Sister's birthday is February 1"},{"op":"add","category":"project","content":"Started learning Rust in January 2025"}]}
+
+Existing: (none)
 User: "Haha I'm so sleepy right now, just finished dinner."
 Output: {"operations":[]}`;
 }
@@ -80,7 +100,7 @@ Output: {"operations":[]}`;
 export async function extractSavedMemoryOperations(
   input: ExtractSavedMemoryInput
 ): Promise<MemoryOperation[]> {
-  const { recentMessages, existingMemories, persona, apiConfig, userProfile, signal } = input;
+  const { recentMessages, existingMemories, persona, apiConfig, userProfile, now, signal } = input;
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
   const model = (apiConfig.model || '').trim();
@@ -90,13 +110,20 @@ export async function extractSavedMemoryOperations(
   }
 
   const userName = getUserFormattedName(userProfile) || 'the user';
+  const currentDate = formatCurrentDateAnchor(now ?? Date.now());
   const calibration = getModelCalibration(normalizedBaseUrl, model);
   const { shortIdToRealId, realIdToShortId } = buildShortIdMap(existingMemories);
 
   const rawExistingBlock =
     existingMemories.length > 0
       ? existingMemories
-          .map((item) => `- [${realIdToShortId.get(item.id) ?? item.id}] (${item.category}) ${item.content}`)
+          .map((item) => {
+            const shortId = realIdToShortId.get(item.id) ?? item.id;
+            const isoDate =
+              item.category === 'instruction' ? null : formatLocalIsoDate(item.updatedAt);
+            const meta = isoDate ? `${item.category}, updated ${isoDate}` : item.category;
+            return `- [${shortId}] (${meta}) ${item.content}`;
+          })
           .join('\n')
       : '(none)';
   const existingBlock = truncateTextToTokenBudget(
@@ -105,13 +132,11 @@ export async function extractSavedMemoryOperations(
     calibration
   );
 
-  const rawTranscript = recentMessages
-    .map((msg) => `${msg.sender === 'user' ? userName : persona.name}: ${msg.rawText || msg.text}`)
-    .join('\n');
+  const rawTranscript = formatTranscriptWithDateAnchors(recentMessages, userName, persona.name);
   const transcript = truncateTextToTokenBudget(rawTranscript, MAX_TRANSCRIPT_TOKENS, calibration);
 
   const systemPrompt = buildExtractorSystemPrompt(persona.name, userName);
-  const userPrompt = `Existing saved memories:\n${existingBlock}\n\nRecent conversation:\n${transcript}\n\nRespond with JSON only:`;
+  const userPrompt = `Current date: ${currentDate}\n\nExisting saved memories:\n${existingBlock}\n\nRecent conversation:\n${transcript}\n\nRespond with JSON only:`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), EXTRACTOR_TIMEOUT_MS);

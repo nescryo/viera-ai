@@ -14,6 +14,8 @@ export interface ChatMessage {
   /** Set on messages produced during a chess game (`ChessGameRecord.id`). */
   gameId?: string;
   timestamp: string;
+  /** Epoch ms when this message was created/completed (optional for legacy sessions). */
+  createdAt?: number;
 }
 
 export interface Persona {
