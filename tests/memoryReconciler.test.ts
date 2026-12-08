@@ -434,12 +434,16 @@ describe('formatSavedMemoriesForPrompt', () => {
 
     const full = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now);
     expect(full).toContain('[SAVED MEMORIES ABOUT ARI (FROM PREVIOUS CONVERSATIONS)]:');
-    const instIdx = full.indexOf('- (instruction, today) Always reply concisely in Indonesian');
+    const instIdx = full.indexOf('- (instruction) Always reply concisely in Indonesian');
     const projIdx = full.indexOf('- (project, yesterday) Working on Viera Live2D companion application');
     const prefIdx = full.indexOf('- (preference, 5 days ago) Older preference item about movies and cinema');
     expect(instIdx).toBeGreaterThan(-1);
     expect(projIdx).toBeGreaterThan(instIdx);
     expect(prefIdx).toBeGreaterThan(projIdx);
+    expect(full).not.toContain('User-Defined Scenario & Lorebook');
+
+    const withLore = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now, true);
+    expect(withLore).toContain('User-Defined Scenario & Lorebook above, the Lorebook takes precedence');
 
     // Tight budget should keep instruction first and never exceed maxTokens
     const tightBudget = 90;

@@ -295,14 +295,17 @@ export function buildChatSystemPrompt(
   if (userProfile?.bio?.trim()) {
     systemPrompt += `\nAbout the user: ${userProfile.bio.trim()}`;
   }
+  const hasCustomLore = Boolean(persona.customLore?.trim());
   const hasPriorContext =
     Boolean(timeContext?.hasPriorContext) ||
-    Boolean(persona.customLore?.trim()) ||
+    hasCustomLore ||
     Boolean(savedMemories && savedMemories.length > 0) ||
     Boolean(sessionSummary?.trim());
-  const effectiveTimeContext = timeContext
-    ? { ...timeContext, hasPriorContext }
-    : undefined;
+  const effectiveTimeContext: ChatTimeContext = {
+    ...timeContext,
+    hasPriorContext,
+    hasCustomLore,
+  };
 
   systemPrompt += `\n\n${buildTimeContextPromptSection(effectiveTimeContext)}`;
   if (savedMemories && savedMemories.length > 0) {
@@ -325,7 +328,8 @@ export function buildChatSystemPrompt(
       userName,
       savedMemoryTokenCap,
       calibration,
-      timeContext?.now
+      timeContext?.now,
+      hasCustomLore
     );
     if (savedMemoriesBlock) {
       systemPrompt += `\n\n${savedMemoriesBlock}`;

@@ -599,7 +599,8 @@ export function formatSavedMemoriesForPrompt(
   userName: string,
   maxTokens: number,
   calibration = 1,
-  now = Date.now()
+  now = Date.now(),
+  hasCustomLore = false
 ): string {
   if (items.length === 0 || !Number.isFinite(maxTokens) || maxTokens <= 0) {
     return '';
@@ -621,15 +622,18 @@ export function formatSavedMemoriesForPrompt(
 
   const userLabel = userName.trim() ? userName.trim().toUpperCase() : 'THE USER';
   const header = `[SAVED MEMORIES ABOUT ${userLabel} (FROM PREVIOUS CONVERSATIONS)]:`;
-  const footer =
-    '(These are durable facts remembered across past conversations. Apply them naturally when relevant without explicitly reciting or announcing them unless asked. If anything conflicts with the User-Defined Scenario & Lorebook above, the Lorebook takes precedence.)';
+  const footer = hasCustomLore
+    ? '(These are durable facts remembered across past conversations. Apply them naturally when relevant without explicitly reciting or announcing them unless asked. If anything conflicts with the User-Defined Scenario & Lorebook above, the Lorebook takes precedence.)'
+    : '(These are durable facts remembered across past conversations. Apply them naturally when relevant without explicitly reciting or announcing them unless asked.)';
 
   const selectedLines: string[] = [];
   let includeFooter = true;
 
   for (const item of sorted) {
-    const ageLabel = formatRelativeMemoryAge(item.updatedAt, now);
-    const line = `- (${item.category}, ${ageLabel}) ${item.content}`;
+    const line =
+      item.category === 'instruction'
+        ? `- (instruction) ${item.content}`
+        : `- (${item.category}, ${formatRelativeMemoryAge(item.updatedAt, now)}) ${item.content}`;
     const candidate = [header, ...selectedLines, line, footer].join('\n');
     if (estimateTextTokens(candidate, calibration) <= safeMaxTokens) {
       selectedLines.push(line);

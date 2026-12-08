@@ -155,7 +155,7 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
 
     expect(prompt).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
     expect(prompt).toContain('- Last conversation was 4 days ago.');
-    expect(prompt).toContain('- (instruction, today) Always reply concisely in Indonesian');
+    expect(prompt).toContain('- (instruction) Always reply concisely in Indonesian');
     expect(prompt).toContain('- (preference, 3 days ago) Drinks black coffee without sugar');
     expect(prompt).toContain('the Lorebook takes precedence');
   });
@@ -214,14 +214,15 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     );
 
     const countInjectedItems = (prompt: string): number =>
-      (prompt.match(/^- \((?:profile|preference|project|relationship|instruction), [^)]+\) /gm) ?? []).length;
+      (prompt.match(/^- \((?:instruction|(?:profile|preference|project|relationship), [^)]+)\) /gm) ?? []).length;
 
     const localCount = countInjectedItems(localPrompt);
     const cloudDefaultCount = countInjectedItems(cloudDefaultPrompt);
     const largeCloudCount = countInjectedItems(largeCloudPrompt);
 
     // Instruction memory must always survive tight local capping despite oldest timestamp
-    expect(localPrompt).toMatch(/^- \(instruction, [^)]+\) Keep technical answers direct and concise/m);
+    expect(localPrompt).toMatch(/^- \(instruction\) Keep technical answers direct and concise/m);
+    expect(localPrompt).not.toContain('User-Defined Scenario & Lorebook');
     expect(localCount).toBeGreaterThan(0);
     expect(cloudDefaultCount).toBeGreaterThan(localCount);
     expect(largeCloudCount).toBeGreaterThan(cloudDefaultCount);

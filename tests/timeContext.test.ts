@@ -199,24 +199,29 @@ describe('formatSessionGapLabel', () => {
 });
 
 describe('buildTimeContextPromptSection', () => {
-  it('renders current date anchor, period, optional gap line, and Lorebook precedence', () => {
+  it('renders current date anchor, period, optional gap line, and conditional Lorebook precedence', () => {
     const now = makeLocalTime(2026, 11, 8, 14, 30);
 
-    const withGap = buildTimeContextPromptSection({
+    const withGapAndLore = buildTimeContextPromptSection({
       now,
       lastInteractionAt: now - 4 * DAY_MS,
+      hasCustomLore: true,
     });
-    expect(withGap).toContain('[CURRENT TIME CONTEXT]:');
-    expect(withGap).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
-    expect(withGap).toContain('- Last conversation was 4 days ago.');
-    expect(withGap).toContain('Lorebook strictly takes precedence');
+    expect(withGapAndLore).toContain('[CURRENT TIME CONTEXT]:');
+    expect(withGapAndLore).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
+    expect(withGapAndLore).toContain('- Last conversation was 4 days ago.');
+    expect(withGapAndLore).toContain('not the exact clock time');
+    expect(withGapAndLore).toContain('Background awareness only');
+    expect(withGapAndLore).toContain('Lorebook strictly takes precedence');
 
-    const activeChat = buildTimeContextPromptSection({
+    const activeChatNoLore = buildTimeContextPromptSection({
       now,
       lastInteractionAt: now - 15 * 60_000,
     });
-    expect(activeChat).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
-    expect(activeChat).not.toContain('Last conversation was');
+    expect(activeChatNoLore).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
+    expect(activeChatNoLore).toContain('not the exact clock time');
+    expect(activeChatNoLore).not.toContain('Last conversation was');
+    expect(activeChatNoLore).not.toContain('User-Defined Scenario & Lorebook');
 
     const withPriorContext = buildTimeContextPromptSection({
       now,

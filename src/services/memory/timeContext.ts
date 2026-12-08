@@ -9,6 +9,8 @@ export interface ChatTimeContext {
   lastInteractionAt?: number | null;
   /** True when Saved Memories, Custom Lorebook, or Session Summary already establish prior context. */
   hasPriorContext?: boolean;
+  /** True when the persona has a user-defined Custom Lorebook block. */
+  hasCustomLore?: boolean;
 }
 
 export interface ResolveLastInteractionOptions {
@@ -252,9 +254,17 @@ export function buildTimeContextPromptSection(timeContext?: ChatTimeContext): st
   if (gapLine) {
     lines.push(`- ${gapLine}`);
   }
-  lines.push(
-    '(Use this time context subtly and naturally only when relevant — e.g., appropriate time-of-day greetings, acknowledging a long absence, or distinguishing older vs. recent memories. Do not mechanically announce dates or timestamps in every reply. If anything conflicts with the User-Defined Scenario & Lorebook above, the Lorebook strictly takes precedence.)'
-  );
+  const guidanceParts = [
+    'Background awareness only — do not announce the date, time period, or gap unless it naturally fits the conversation.',
+    'You only know the date and rough time of day, not the exact clock time, so never invent a specific hour or minute.',
+    'Only acknowledge a long absence when the user opens casually (skip it if they jump straight into a specific question), and never re-greet mid-conversation just because the time period shifted.',
+  ];
+  if (timeContext?.hasCustomLore) {
+    guidanceParts.push(
+      'If anything here conflicts with the User-Defined Scenario & Lorebook above, the Lorebook strictly takes precedence.'
+    );
+  }
+  lines.push(`(${guidanceParts.join(' ')})`);
 
   return lines.join('\n');
 }
