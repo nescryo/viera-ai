@@ -227,6 +227,54 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     expect(largeCloudCount).toBeGreaterThan(cloudDefaultCount);
     expect(largeCloudCount).toBeLessThan(bulk.length);
   });
+
+  it('omits "First conversation with this user." when Saved Memories, customLore, or sessionSummary exist', () => {
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
+
+    const trulyFirstPrompt = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    expect(trulyFirstPrompt).toContain('First conversation with this user.');
+
+    const withSavedMemories = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [makeMemory('m1', 'Drinks black coffee without sugar', 'preference', now - 14 * 86_400_000)],
+      { now, lastInteractionAt: null }
+    );
+    expect(withSavedMemories).not.toContain('First conversation with this user.');
+
+    const withCustomLore = buildChatSystemPrompt(
+      { ...basePersona, customLore: 'We have been co-hosts for years.' },
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    expect(withCustomLore).not.toContain('First conversation with this user.');
+
+    const withSummary = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      'Discussed Live2D rigging yesterday.',
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    expect(withSummary).not.toContain('First conversation with this user.');
+  });
 });
 
 describe('sendStreamingChatMessage Saved Memory forwarding', () => {

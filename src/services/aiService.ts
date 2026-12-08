@@ -294,7 +294,16 @@ export function buildChatSystemPrompt(
   if (userProfile?.bio?.trim()) {
     systemPrompt += `\nAbout the user: ${userProfile.bio.trim()}`;
   }
-  systemPrompt += `\n\n${buildTimeContextPromptSection(timeContext)}`;
+  const hasPriorContext =
+    Boolean(timeContext?.hasPriorContext) ||
+    Boolean(persona.customLore?.trim()) ||
+    Boolean(savedMemories && savedMemories.length > 0) ||
+    Boolean(sessionSummary?.trim());
+  const effectiveTimeContext = timeContext
+    ? { ...timeContext, hasPriorContext }
+    : undefined;
+
+  systemPrompt += `\n\n${buildTimeContextPromptSection(effectiveTimeContext)}`;
   if (savedMemories && savedMemories.length > 0) {
     const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl || '');
     const model = (apiConfig.model || '').trim();

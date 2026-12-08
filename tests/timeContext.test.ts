@@ -107,6 +107,8 @@ describe('formatSessionGapLabel', () => {
 
   it('formats first conversation and coarse gaps >= 6 hours', () => {
     expect(formatSessionGapLabel(null, now)).toBe('First conversation with this user.');
+    expect(formatSessionGapLabel(null, now, false)).toBe('First conversation with this user.');
+    expect(formatSessionGapLabel(null, now, true)).toBeNull();
     expect(formatSessionGapLabel(now - 7 * HOUR_MS, now)).toBe('Last conversation was earlier today.');
     expect(formatSessionGapLabel(makeLocalTime(2026, 11, 7, 19, 0), now)).toBe('Last conversation was yesterday.');
     expect(formatSessionGapLabel(makeLocalTime(2026, 11, 4, 12, 0), now)).toBe('Last conversation was 4 days ago.');
@@ -135,5 +137,12 @@ describe('buildTimeContextPromptSection', () => {
     });
     expect(activeChat).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
     expect(activeChat).not.toContain('Last conversation was');
+
+    const withPriorContext = buildTimeContextPromptSection({
+      now,
+      lastInteractionAt: null,
+      hasPriorContext: true,
+    });
+    expect(withPriorContext).not.toContain('First conversation');
   });
 });

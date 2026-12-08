@@ -7,6 +7,8 @@ export interface ChatTimeContext {
   now?: number;
   /** Epoch ms of the latest prior interaction with this character, or `null` if first conversation. */
   lastInteractionAt?: number | null;
+  /** True when Saved Memories, Custom Lorebook, or Session Summary already establish prior context. */
+  hasPriorContext?: boolean;
 }
 
 export const SESSION_GAP_THRESHOLD_MS = 6 * 60 * 60 * 1000;
@@ -111,10 +113,13 @@ export function resolveLastInteractionTimestamp(
  */
 export function formatSessionGapLabel(
   lastInteractionAt: number | null | undefined,
-  now: number = Date.now()
+  now: number = Date.now(),
+  hasPriorContext = false
 ): string | null {
   if (lastInteractionAt === undefined) return null;
-  if (lastInteractionAt === null) return 'First conversation with this user.';
+  if (lastInteractionAt === null) {
+    return hasPriorContext ? null : 'First conversation with this user.';
+  }
   if (!Number.isFinite(lastInteractionAt) || lastInteractionAt <= 0) return null;
 
   const safeNow = resolveValidNow(now);
@@ -140,7 +145,11 @@ export function buildTimeContextPromptSection(timeContext?: ChatTimeContext): st
   const now = resolveValidNow(timeContext?.now ?? Date.now());
   const dateAnchor = formatCurrentDateAnchor(now);
   const period = getTimeOfDayPeriod(now);
-  const gapLine = formatSessionGapLabel(timeContext?.lastInteractionAt, now);
+  const gapLine = formatSessionGapLabel(
+    timeContext?.lastInteractionAt,
+    now,
+    Boolean(timeContext?.hasPriorContext)
+  );
 
   const lines = [
     '[CURRENT TIME CONTEXT]:',
