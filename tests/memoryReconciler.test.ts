@@ -219,7 +219,7 @@ describe('reconcileMemoryOperations', () => {
     expect(result.skippedCount).toBe(2);
     expect(result.batch?.deletedIds).toEqual(['c1-b']);
     expect(result.batch?.addedIds).toEqual([]);
-    expect(result.batch?.previousAffectedItems).toEqual([existing[0], existing[1]]);
+    expect(result.batch?.previousAffectedItems).toEqual([existing[1], existing[0]]);
     expect(result.nextAllItems).toHaveLength(2);
     expect(result.nextAllItems.find((m) => m.id === 'c1-a')?.content).toBe(
       'Building Viera, a Live2D companion app'
@@ -259,6 +259,83 @@ describe('reconcileMemoryOperations', () => {
     expect(updateAndDelete.hitCapacity).toBe(false);
     expect(updateAndDelete.nextAllItems).toHaveLength(MAX_SAVED_MEMORIES_PER_CHARACTER - 1);
     expect(updateAndDelete.nextAllItems.find((m) => m.id === 'id-0')?.content).toBe('Updated fact zero');
+
+    // A batch emitting [add, delete] at full capacity must free the deleted slot first
+    const addBeforeDelete = reconcileMemoryOperations(
+      fullItems,
+      'deepseek-chan',
+      [
+        { op: 'add', category: 'profile', content: 'Brand new fact replacing deleted slot' },
+        { op: 'delete', id: 'id-2' },
+      ],
+      { now: 4_500, createId: () => 'replacement-1' }
+    );
+    expect(addBeforeDelete.batch).not.toBeNull();
+    expect(addBeforeDelete.hitCapacity).toBe(false);
+    expect(addBeforeDelete.skippedCount).toBe(0);
+    expect(addBeforeDelete.nextAllItems).toHaveLength(MAX_SAVED_MEMORIES_PER_CHARACTER);
+    expect(addBeforeDelete.nextAllItems.some((m) => m.id === 'id-2')).toBe(false);
+    expect(addBeforeDelete.nextAllItems.some((m) => m.id === 'replacement-1')).toBe(true);
+  });
+
+  it('rejects update ops that duplicate another item while allowing phrasing tweaks and merge+delete', () => {
+    const existing = [
+      makeMemory('m-1', 'Prefers drinking black coffee without sugar in the morning every single day'),
+      makeMemory('m-2', 'Building Viera Live2D companion app with React and TypeScript'),
+      makeMemory('m-3', 'Viera uses Supabase for cloud sync'),
+    ];
+
+    const dupUpdate = reconcileMemoryOperations(
+      existing,
+      'deepseek-chan',
+      [
+        // Exact/near-duplicate of m-1 on m-2 must be skipped
+        {
+          op: 'update',
+          id: 'm-2',
+          content: 'Prefers drinking black coffee without sugar in the morning every day',
+        },
+        // Slight phrasing refinement of m-1 itself must still succeed
+        {
+          op: 'update',
+          id: 'm-1',
+          content: 'Prefers drinking black coffee without sugar in the morning every day',
+        },
+      ],
+      { now: 5_000 }
+    );
+
+    expect(dupUpdate.skippedCount).toBe(1);
+    expect(dupUpdate.batch?.appliedOps).toEqual([
+      {
+        op: 'update',
+        id: 'm-1',
+        content: 'Prefers drinking black coffee without sugar in the morning every day',
+      },
+    ]);
+
+    // Merge batch where update is listed before delete and updated m-3 closely matches m-2:
+    // delete runs first, so m-3's update is not falsely blocked as a duplicate of m-2.
+    const mergeBatch = reconcileMemoryOperations(
+      existing,
+      'deepseek-chan',
+      [
+        {
+          op: 'update',
+          id: 'm-3',
+          content: 'Building Viera Live2D companion app with React and TypeScript and Supabase',
+        },
+        { op: 'delete', id: 'm-2' },
+      ],
+      { now: 6_000 }
+    );
+
+    expect(mergeBatch.skippedCount).toBe(0);
+    expect(mergeBatch.batch?.appliedOps).toHaveLength(2);
+    expect(mergeBatch.nextAllItems.some((m) => m.id === 'm-2')).toBe(false);
+    expect(mergeBatch.nextAllItems.find((m) => m.id === 'm-3')?.content).toBe(
+      'Building Viera Live2D companion app with React and TypeScript and Supabase'
+    );
   });
 });
 

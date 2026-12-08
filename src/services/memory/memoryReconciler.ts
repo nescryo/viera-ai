@@ -419,7 +419,14 @@ export function reconcileMemoryOperations(
     }
   };
 
-  for (const op of ops) {
+  const opPriority: Record<MemoryOperation['op'], number> = {
+    delete: 0,
+    update: 1,
+    add: 2,
+  };
+  const orderedOps = [...ops].sort((a, b) => opPriority[a.op] - opPriority[b.op]);
+
+  for (const op of orderedOps) {
     if (op.op === 'delete') {
       const idx = charItems.findIndex((item) => item.id === op.id);
       if (idx === -1) {
@@ -447,6 +454,10 @@ export function reconcileMemoryOperations(
       const existing = charItems[idx];
       const nextCategory = op.category ? normalizeMemoryCategory(op.category) : existing.category;
       if (existing.content === content && existing.category === nextCategory) {
+        skippedCount += 1;
+        continue;
+      }
+      if (isDuplicateContent(content, charItems.filter((_, i) => i !== idx))) {
         skippedCount += 1;
         continue;
       }
@@ -669,7 +680,14 @@ export function summarizeMutationBatch(batch: MemoryMutationBatch): string {
   let added = 0;
   let updated = 0;
   let deleted = 0;
-  for (const op of ops) {
+  const opPriority: Record<MemoryOperation['op'], number> = {
+    delete: 0,
+    update: 1,
+    add: 2,
+  };
+  const orderedOps = [...ops].sort((a, b) => opPriority[a.op] - opPriority[b.op]);
+
+  for (const op of orderedOps) {
     if (op.op === 'add') added += 1;
     else if (op.op === 'update') updated += 1;
     else if (op.op === 'delete') deleted += 1;
