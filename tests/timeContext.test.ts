@@ -4,6 +4,7 @@ import {
   SESSION_GAP_THRESHOLD_MS,
   buildTimeContextPromptSection,
   formatCurrentDateAnchor,
+  formatLocalIsoDate,
   formatRelativeMemoryAge,
   formatSessionGapLabel,
   formatTranscriptWithDateAnchors,
@@ -68,6 +69,16 @@ describe('formatCurrentDateAnchor', () => {
   it('formats deterministic local Weekday, YYYY-MM-DD', () => {
     expect(formatCurrentDateAnchor(makeLocalTime(2026, 11, 8, 14, 30))).toBe('Tuesday, 2026-12-08');
     expect(formatCurrentDateAnchor(makeLocalTime(2026, 0, 4, 9, 0))).toBe('Sunday, 2026-01-04');
+  });
+});
+
+describe('formatLocalIsoDate', () => {
+  it('formats valid positive timestamps as local YYYY-MM-DD and returns null for invalid values', () => {
+    expect(formatLocalIsoDate(makeLocalTime(2026, 9, 5, 14, 30))).toBe('2026-10-05');
+    expect(formatLocalIsoDate(makeLocalTime(2025, 0, 4, 9, 0))).toBe('2025-01-04');
+    expect(formatLocalIsoDate(0)).toBeNull();
+    expect(formatLocalIsoDate(-100)).toBeNull();
+    expect(formatLocalIsoDate(Number.NaN)).toBeNull();
   });
 });
 

@@ -5,7 +5,11 @@ import {
   buildShortIdMap,
   parseMemoryExtractorResponse,
 } from './memoryReconciler';
-import { formatCurrentDateAnchor, formatTranscriptWithDateAnchors } from './timeContext';
+import {
+  formatCurrentDateAnchor,
+  formatLocalIsoDate,
+  formatTranscriptWithDateAnchors,
+} from './timeContext';
 import {
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
@@ -56,11 +60,16 @@ Decision rules:
 3. MERGE overlapping or fragmented memories by emitting an "update" on one short ID plus a "delete" on the redundant short ID.
 4. DELETE an existing memory (using its short ID) when the user explicitly asks to forget it or revokes an earlier preference/fact.
 5. Return {"operations":[]} (NONE) for transient states ("I'm tired", "just ate lunch"), one-off technical questions, AI speculation not confirmed by the user, or sensitive secrets (passwords, API keys, tokens, card numbers).
-6. Normalize relative time references on durable facts (e.g., "tomorrow is my birthday", "moved here this month", "started last week") into concrete dates/months/years using the message's [Date: ...] header when present, or the current date (${currentDate}) for today's messages. If a past message's date is unknown, do not guess a concrete date. Still ignore transient short-lived states ("tired today", "hungry right now").
+6. Normalize relative time references on durable facts using the message's [Date: ...] header when present, or the current date (${currentDate}) for today's messages (if a past message's date is unknown, do not guess a concrete date):
+   - Recurring annual dates (birthdays, anniversaries): store month & day without year (e.g., "Birthday is December 9").
+   - Historical or ongoing milestones (moving cities, starting a job/project): store month & year (e.g., "Moved to Bandung in December 2026").
+   - Significant upcoming deadlines/events (exams, interviews, launches): store the concrete date, and update or delete them once a later conversation shows they passed or were resolved.
+   Still ignore transient short-lived states ("tired today", "hungry right now").
+7. Keep memory phrasing concise and consistent in language with existing memories (or the user's primary language in this turn) so updates and deduplication stay clean.
 
 Examples:
 Existing:
-- [m1] (preference) Drinks latte every morning
+- [m1] (preference, updated 2025-01-10) Drinks latte every morning
 User: "Actually I switched to black coffee without sugar now, and please call me Ari."
 Output: {"operations":[{"op":"update","id":"m1","category":"preference","content":"Drinks black coffee without sugar"},{"op":"add","category":"profile","content":"Prefers to be called Ari"}]}
 
@@ -110,7 +119,13 @@ export async function extractSavedMemoryOperations(
   const rawExistingBlock =
     existingMemories.length > 0
       ? existingMemories
-          .map((item) => `- [${realIdToShortId.get(item.id) ?? item.id}] (${item.category}) ${item.content}`)
+          .map((item) => {
+            const shortId = realIdToShortId.get(item.id) ?? item.id;
+            const isoDate =
+              item.category === 'instruction' ? null : formatLocalIsoDate(item.updatedAt);
+            const meta = isoDate ? `${item.category}, updated ${isoDate}` : item.category;
+            return `- [${shortId}] (${meta}) ${item.content}`;
+          })
           .join('\n')
       : '(none)';
   const existingBlock = truncateTextToTokenBudget(

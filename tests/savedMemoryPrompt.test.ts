@@ -496,4 +496,61 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(extractorUser).toContain('[Date: Tuesday, 2026-12-01]');
     expect(extractorUser).toContain('[Date: Tuesday, 2026-12-08]');
   });
+
+  it('includes updated dates on non-instruction existing memories and temporal categorization rules in extractor', async () => {
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"operations":[]}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const apiConfig: ApiConfig = {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key',
+      model: 'deepseek-chat',
+      ttsMode: 'follow-chat',
+    };
+
+    const existingUpdatedAt = new Date(2026, 9, 5, 10, 0, 0).getTime();
+    const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
+
+    await extractSavedMemoryOperations({
+      recentMessages: [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Still working on Viera!',
+          timestamp: '14:30',
+          createdAt: now,
+        },
+      ],
+      existingMemories: [
+        makeMemory('mem-proj', 'Building Viera with React', 'project', existingUpdatedAt),
+        makeMemory('mem-inst', 'Reply concisely in Indonesian', 'instruction', existingUpdatedAt),
+      ],
+      persona: basePersona,
+      apiConfig,
+      userProfile: sampleUser,
+      now,
+    });
+
+    expect(capturedBodies).toHaveLength(1);
+    const extractorSystem = capturedBodies[0].messages[0].content;
+    const extractorUser = capturedBodies[0].messages[1].content;
+
+    expect(extractorSystem).toContain('Recurring annual dates');
+    expect(extractorSystem).toContain('Historical or ongoing milestones');
+    expect(extractorSystem).toContain('Significant upcoming deadlines/events');
+    expect(extractorUser).toContain('- [m1] (project, updated 2026-10-05) Building Viera with React');
+    expect(extractorUser).toContain('- [m2] (instruction) Reply concisely in Indonesian');
+  });
 });

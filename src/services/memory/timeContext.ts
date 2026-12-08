@@ -62,16 +62,28 @@ export function getTimeOfDayPeriod(now: number = Date.now()): TimeOfDayPeriod {
   return 'night';
 }
 
+function formatDateYmd(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Formats a valid timestamp into local `YYYY-MM-DD`, or `null` if invalid/non-positive.
+ */
+export function formatLocalIsoDate(timestamp: number): string | null {
+  if (!hasValidTimestamp(timestamp)) return null;
+  return formatDateYmd(new Date(timestamp));
+}
+
 /**
  * Formats a deterministic local calendar date anchor (`Weekday, YYYY-MM-DD`).
  */
 export function formatCurrentDateAnchor(now: number = Date.now()): string {
   const date = new Date(resolveValidNow(now));
   const weekday = WEEKDAY_NAMES[date.getDay()];
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${weekday}, ${year}-${month}-${day}`;
+  return `${weekday}, ${formatDateYmd(date)}`;
 }
 
 /**
