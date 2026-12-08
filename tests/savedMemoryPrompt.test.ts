@@ -1,0 +1,297 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiConfig, ChatMessage, Persona, UserProfile } from '../src/types';
+import type { SavedMemoryItem } from '../src/services/memory/memoryTypes';
+import {
+  buildChatSystemPrompt,
+  sendStreamingChatMessage,
+} from '../src/services/aiService';
+import {
+  DEFAULT_CLOUD_CONTEXT_BUDGET,
+  DEFAULT_LOCAL_CONTEXT_BUDGET,
+  resetCalibrationCache,
+} from '../src/services/contextBudget';
+import { resolveSavedMemoryTokenCap } from '../src/services/memory/memoryReconciler';
+
+const basePersona: Persona = {
+  id: 'deepseek-chan',
+  name: 'DeepSeek-chan',
+  tagline: 'Curious AI companion',
+  greeting: 'Hello!',
+  systemPrompt: 'You are DeepSeek-chan, a helpful and playful companion.',
+  avatarUrl: '/avatar.png',
+  voice: { pitch: 1, rate: 1, lang: 'en-US' },
+  category: 'companion',
+};
+
+const sampleUser: UserProfile = {
+  id: 'user-1',
+  username: '@nescryo',
+  nickname: 'Nescryo',
+  bio: 'Frontend engineer who enjoys Live2D.',
+  isSetupComplete: true,
+};
+
+function makeMemory(
+  id: string,
+  content: string,
+  category: SavedMemoryItem['category'] = 'preference',
+  updatedAt = 1_700_000_000_000
+): SavedMemoryItem {
+  return {
+    id,
+    characterId: 'deepseek-chan',
+    content,
+    category,
+    source: 'auto',
+    createdAt: updatedAt,
+    updatedAt,
+  };
+}
+
+function makeBulkMemories(count: number): SavedMemoryItem[] {
+  const items: SavedMemoryItem[] = [];
+  for (let i = 0; i < count; i++) {
+    items.push(
+      makeMemory(
+        `mem-${i}`,
+        `Saved fact #${i}: prefers structured TypeScript codebases and modular browser companions with clean state handling.`,
+        'preference',
+        1_700_000_000_000 + i * 1000
+      )
+    );
+  }
+  return items;
+}
+
+function makeMockSSEResponse(text: string): Response {
+  const encoder = new TextEncoder();
+  const payload = `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(payload));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
+beforeEach(() => {
+  resetCalibrationCache();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('buildChatSystemPrompt Saved Memory injection', () => {
+  it('omits the Saved Memory section when no saved memories are provided', () => {
+    const promptNoArg = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      'Working on audio sync.'
+    );
+    const promptEmpty = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      'Working on audio sync.',
+      'relaxed',
+      []
+    );
+
+    expect(promptNoArg).not.toContain('[SAVED MEMORIES ABOUT');
+    expect(promptEmpty).not.toContain('[SAVED MEMORIES ABOUT');
+  });
+
+  it('injects Saved Memories after Lorebook, Character Baseline, and User Profile, and before Session Summary', () => {
+    const personaWithLore: Persona = {
+      ...basePersona,
+      customLore: 'We are partners running a midnight radio show.',
+    };
+    const memories: SavedMemoryItem[] = [
+      makeMemory('m1', 'Drinks black coffee without sugar', 'preference', 200),
+      makeMemory('m2', 'Always reply concisely in Indonesian', 'instruction', 100),
+    ];
+
+    const prompt = buildChatSystemPrompt(
+      personaWithLore,
+      {
+        ttsMode: 'japanese-dub',
+        provider: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'deepseek/deepseek-chat',
+      },
+      sampleUser,
+      'We planned the next broadcast episode.',
+      'happy',
+      memories
+    );
+
+    const loreIdx = prompt.indexOf('[USER-DEFINED SCENARIO & LOREBOOK - HIGHEST PRIORITY]:');
+    const baselineIdx = prompt.indexOf('[CHARACTER BASELINE]:');
+    const bioIdx = prompt.indexOf('About the user: Frontend engineer');
+    const savedIdx = prompt.indexOf('[SAVED MEMORIES ABOUT NESCRYO (FROM PREVIOUS CONVERSATIONS)]:');
+    const summaryIdx = prompt.indexOf('[YOUR MEMORIES & SHARED EXPERIENCES WITH Nescryo]:');
+    const narrativeIdx = prompt.indexOf('<narrative>...</narrative>');
+    const dubbingIdx = prompt.indexOf('<ja>...</ja>');
+
+    expect(loreIdx).toBeGreaterThanOrEqual(0);
+    expect(baselineIdx).toBeGreaterThan(loreIdx);
+    expect(bioIdx).toBeGreaterThan(baselineIdx);
+    expect(savedIdx).toBeGreaterThan(bioIdx);
+    expect(summaryIdx).toBeGreaterThan(savedIdx);
+    expect(narrativeIdx).toBeGreaterThan(summaryIdx);
+    expect(dubbingIdx).toBeGreaterThan(narrativeIdx);
+
+    expect(prompt).toContain('- (instruction) Always reply concisely in Indonesian');
+    expect(prompt).toContain('- (preference) Drinks black coffee without sugar');
+    expect(prompt).toContain('the Lorebook takes precedence');
+  });
+
+  it('applies dynamic token caps across local (6k), cloud default (16k), and large cloud (128k) models', () => {
+    expect(resolveSavedMemoryTokenCap(DEFAULT_LOCAL_CONTEXT_BUDGET)).toBe(600);
+    expect(resolveSavedMemoryTokenCap(DEFAULT_CLOUD_CONTEXT_BUDGET)).toBe(1_600);
+    expect(resolveSavedMemoryTokenCap(90_000)).toBe(2_000);
+
+    const bulk = [
+      makeMemory('inst-1', 'Keep technical answers direct and concise', 'instruction', 1),
+      ...makeBulkMemories(80),
+    ];
+
+    const localPrompt = buildChatSystemPrompt(
+      basePersona,
+      {
+        ttsMode: 'follow-chat',
+        provider: 'ollama',
+        baseUrl: 'http://localhost:11434/v1',
+        model: 'llama3.2',
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      bulk
+    );
+
+    const cloudDefaultPrompt = buildChatSystemPrompt(
+      basePersona,
+      {
+        ttsMode: 'follow-chat',
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      bulk
+    );
+
+    const largeCloudPrompt = buildChatSystemPrompt(
+      basePersona,
+      {
+        ttsMode: 'follow-chat',
+        provider: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'anthropic/claude-sonnet',
+        modelContextLengths: { 'anthropic/claude-sonnet': 128_000 },
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      bulk
+    );
+
+    const countInjectedItems = (prompt: string): number =>
+      (prompt.match(/^- \((?:profile|preference|project|relationship|instruction)\) /gm) ?? []).length;
+
+    const localCount = countInjectedItems(localPrompt);
+    const cloudDefaultCount = countInjectedItems(cloudDefaultPrompt);
+    const largeCloudCount = countInjectedItems(largeCloudPrompt);
+
+    // Instruction memory must always survive tight local capping despite oldest timestamp
+    expect(localPrompt).toContain('- (instruction) Keep technical answers direct and concise');
+    expect(localCount).toBeGreaterThan(0);
+    expect(cloudDefaultCount).toBeGreaterThan(localCount);
+    expect(largeCloudCount).toBeGreaterThan(cloudDefaultCount);
+    expect(largeCloudCount).toBeLessThan(bulk.length);
+  });
+});
+
+describe('sendStreamingChatMessage Saved Memory forwarding', () => {
+  it('forwards savedMemories into the outgoing system prompt when provided', async () => {
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      return makeMockSSEResponse('[happy] Hello again!');
+    });
+
+    const apiConfig: ApiConfig = {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key',
+      model: 'deepseek-chat',
+      ttsMode: 'follow-chat',
+      ttsProvider: 'fish-audio',
+      fishAudioApiKey: '',
+      fishAudioReferenceId: '',
+    };
+
+    const messages: ChatMessage[] = [
+      {
+        id: 'u1',
+        sender: 'user',
+        characterId: 'deepseek-chan',
+        text: 'Hi!',
+        timestamp: '10:00',
+      },
+    ];
+
+    const onComplete = vi.fn();
+    const onError = vi.fn();
+
+    await sendStreamingChatMessage(
+      messages,
+      basePersona,
+      apiConfig,
+      () => {},
+      onComplete,
+      onError,
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      [makeMemory('m1', 'Building a Live2D companion app called Viera', 'project')]
+    );
+
+    await sendStreamingChatMessage(
+      messages,
+      basePersona,
+      apiConfig,
+      () => {},
+      onComplete,
+      onError,
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined
+    );
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(onComplete).toHaveBeenCalledTimes(2);
+    expect(capturedBodies).toHaveLength(2);
+
+    const firstSystem = capturedBodies[0].messages[0].content;
+    const secondSystem = capturedBodies[1].messages[0].content;
+
+    expect(firstSystem).toContain('[SAVED MEMORIES ABOUT NESCRYO (FROM PREVIOUS CONVERSATIONS)]:');
+    expect(firstSystem).toContain('- (project) Building a Live2D companion app called Viera');
+    expect(secondSystem).not.toContain('[SAVED MEMORIES ABOUT');
+  });
+});
