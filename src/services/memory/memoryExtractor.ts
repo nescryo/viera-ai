@@ -33,11 +33,9 @@ const MAX_EXISTING_MEMORIES_TOKENS = 2_400;
 
 function buildExtractorSystemPrompt(
   personaName: string,
-  userName: string,
-  currentDate: string
+  userName: string
 ): string {
   return `You are a background memory curator for ${personaName}, maintaining durable cross-session memories about ${userName}.
-Current local date: ${currentDate}.
 
 Return ONLY valid JSON in the exact format:
 {"operations": [...]}
@@ -60,7 +58,7 @@ Decision rules:
 3. MERGE overlapping or fragmented memories by emitting an "update" on one short ID plus a "delete" on the redundant short ID.
 4. DELETE an existing memory (using its short ID) when the user explicitly asks to forget it or revokes an earlier preference/fact.
 5. Return {"operations":[]} (NONE) for transient states ("I'm tired", "just ate lunch"), one-off technical questions, AI speculation not confirmed by the user, or sensitive secrets (passwords, API keys, tokens, card numbers).
-6. Normalize relative time references on durable facts using the message's [Date: ...] header when present, or the current date (${currentDate}) for today's messages (if a past message's date is unknown, do not guess a concrete date):
+6. Normalize relative time references on durable facts using the message's [Date: ...] header when present, or the Current date provided below for today's messages (if a past message's date is unknown, do not guess a concrete date):
    - Recurring annual dates (birthdays, anniversaries): store month & day without year (e.g., "Birthday is December 9").
    - Historical or ongoing milestones (moving cities, starting a job/project): store month & year (e.g., "Moved to Bandung in December 2026").
    - Significant upcoming deadlines/events (exams, interviews, launches): store the concrete date, and update or delete them once a later conversation shows they passed or were resolved.
@@ -137,7 +135,7 @@ export async function extractSavedMemoryOperations(
   const rawTranscript = formatTranscriptWithDateAnchors(recentMessages, userName, persona.name);
   const transcript = truncateTextToTokenBudget(rawTranscript, MAX_TRANSCRIPT_TOKENS, calibration);
 
-  const systemPrompt = buildExtractorSystemPrompt(persona.name, userName, currentDate);
+  const systemPrompt = buildExtractorSystemPrompt(persona.name, userName);
   const userPrompt = `Current date: ${currentDate}\n\nExisting saved memories:\n${existingBlock}\n\nRecent conversation:\n${transcript}\n\nRespond with JSON only:`;
 
   const controller = new AbortController();

@@ -307,7 +307,6 @@ export function buildChatSystemPrompt(
     hasCustomLore,
   };
 
-  systemPrompt += `\n\n${buildTimeContextPromptSection(effectiveTimeContext)}`;
   if (savedMemories && savedMemories.length > 0) {
     const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl || '');
     const model = (apiConfig.model || '').trim();
@@ -338,6 +337,8 @@ export function buildChatSystemPrompt(
   if (sessionSummary?.trim()) {
     systemPrompt += `\n\n[YOUR MEMORIES & SHARED EXPERIENCES WITH ${userName || 'THE USER'}]:\n${sessionSummary.trim()}\n(Naturally weave these shared memories, inside jokes, and mutual moments into your responses when relevant.)`;
   }
+
+  systemPrompt += `\n\n${buildTimeContextPromptSection(effectiveTimeContext)}`;
 
   const activeEmotion = currentEmotion?.trim() || 'relaxed';
   systemPrompt += `
@@ -570,7 +571,6 @@ export async function generateEpisodicMemory(
   }
 
   const systemPrompt = `You are ${persona.name}. Consolidate your personal episodic summary of this ongoing conversation session with ${userName}.
-Current local date: ${currentDate}.
 
 Write in your own natural first-person voice, organized into concise structured notes so important context from long sessions is never lost.
 
@@ -583,7 +583,7 @@ Rules:
 * Keep each bullet concise and specific — prefer concrete relationship-relevant details over generic filler.
 * Do not invent, assume, or embellish facts that were not established in the transcript.
 * Preserve still-valid items from your existing memory; update or remove an old detail only when the new transcript clearly shows it changed or was resolved.
-* Anchor ongoing plans, deadlines, or dated events to concrete calendar dates/months using each segment's [Date: ...] header when present (or ${currentDate} only when clearly from today). If a past message's date is unknown or ambiguous, do not guess a concrete calendar date—keep approximate wording instead.
+* Anchor ongoing plans, deadlines, or dated events to concrete calendar dates/months using each segment's [Date: ...] header when present (or the current local date provided below only when clearly from today). If a past message's date is unknown or ambiguous, do not guess a concrete calendar date—keep approximate wording instead.
 * Skip trivial one-off small talk that will not matter later.
 * Stay compact (around 400-700 tokens total).
 
@@ -619,7 +619,7 @@ ${previousSummary?.trim() ? `Here is your existing memory. Merge the new transcr
         model,
         messages: [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: `Here is the older conversation segment to consolidate into your memory:\n\n${conversationTranscript}\n\nWrite your updated personal episodic memory now:` }
+          { role: 'user', content: `Current local date: ${currentDate}\n\nHere is the older conversation segment to consolidate into your memory:\n\n${conversationTranscript}\n\nWrite your updated personal episodic memory now:` }
         ],
         temperature: 0.3,
         max_tokens: 750,

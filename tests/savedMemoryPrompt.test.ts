@@ -109,7 +109,7 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     expect(promptEmpty).not.toContain('[SAVED MEMORIES ABOUT');
   });
 
-  it('injects Saved Memories after Lorebook, Character Baseline, User Profile, and Time Context, and before Session Summary', () => {
+  it('injects Saved Memories and Session Summary before Time Context for cacheable prefix ordering', () => {
     const personaWithLore: Persona = {
       ...basePersona,
       customLore: 'We are partners running a midnight radio show.',
@@ -147,10 +147,10 @@ describe('buildChatSystemPrompt Saved Memory injection', () => {
     expect(loreIdx).toBeGreaterThanOrEqual(0);
     expect(baselineIdx).toBeGreaterThan(loreIdx);
     expect(bioIdx).toBeGreaterThan(baselineIdx);
-    expect(timeIdx).toBeGreaterThan(bioIdx);
-    expect(savedIdx).toBeGreaterThan(timeIdx);
+    expect(savedIdx).toBeGreaterThan(bioIdx);
     expect(summaryIdx).toBeGreaterThan(savedIdx);
-    expect(narrativeIdx).toBeGreaterThan(summaryIdx);
+    expect(timeIdx).toBeGreaterThan(summaryIdx);
+    expect(narrativeIdx).toBeGreaterThan(timeIdx);
     expect(dubbingIdx).toBeGreaterThan(narrativeIdx);
 
     expect(prompt).toContain('- Current local date: Tuesday, 2026-12-08 (afternoon)');
@@ -423,11 +423,13 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(chatSystem).toContain('- Last conversation was 3 days ago.');
 
     const episodicSystem = capturedBodies[1].messages[0].content;
-    expect(episodicSystem).toContain('Current local date: Tuesday, 2026-12-08.');
+    const episodicUser = capturedBodies[1].messages[1].content;
+    expect(episodicSystem).not.toContain('Tuesday, 2026-12-08');
+    expect(episodicUser).toContain('Current local date: Tuesday, 2026-12-08');
 
     const extractorSystem = capturedBodies[2].messages[0].content;
     const extractorUser = capturedBodies[2].messages[1].content;
-    expect(extractorSystem).toContain('Current local date: Tuesday, 2026-12-08.');
+    expect(extractorSystem).not.toContain('Tuesday, 2026-12-08');
     expect(extractorUser).toContain('Current date: Tuesday, 2026-12-08');
   });
 
