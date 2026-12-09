@@ -145,7 +145,7 @@ describe('sessionTitleService', () => {
     ).toBe(true);
   });
 
-  it('sanitizes think blocks, markdown prefixes, quotes, and rejects NONE, emojis, or secrets', () => {
+  it('sanitizes think blocks, markdown prefixes, quotes, and rejects NONE or emojis', () => {
     expect(sanitizeGeneratedTitle('Title: "Meningkatkan Memory Swap Ubuntu."')).toBe(
       'Meningkatkan Memory Swap Ubuntu'
     );
@@ -166,23 +166,22 @@ describe('sessionTitleService', () => {
     expect(sanitizeGeneratedTitle('"Async" vs "Sync"')).toBe('"Async" vs "Sync"');
     expect(sanitizeGeneratedTitle('「Async」と「Sync」')).toBe('「Async」と「Sync」');
 
-    // LLM self-gate `NONE`, generic placeholders, symbols only, and secrets are rejected
+    // LLM self-gate `NONE`, generic placeholders, and symbols only are rejected
     expect(sanitizeGeneratedTitle('NONE')).toBeNull();
     expect(sanitizeGeneratedTitle('none.')).toBeNull();
     expect(sanitizeGeneratedTitle('New conversation')).toBeNull();
     expect(sanitizeGeneratedTitle('Chat')).toBeNull();
     expect(sanitizeGeneratedTitle('🔥🔥🔥')).toBeNull();
-    expect(sanitizeGeneratedTitle('Using sk-or-v1-abc123def456ghi789 Key')).toBeNull();
   });
 
-  it('generates and applies auto-title once, respects LLM NONE self-gate, redacts secrets, and protects manual renames', async () => {
+  it('generates and applies auto-title once, respects LLM NONE self-gate, and protects manual renames', async () => {
     const mockStorage = createMemoryStorageMock();
     vi.stubGlobal('localStorage', mockStorage);
 
     const userId = 'user-title-1';
     const sess = createSession(userId, 'deepseek-chan');
     updateSessionMessages(userId, sess.id, [
-      makeMsg('u1', 'user', 'Bantu aku meningkatkan memory swap di Ubuntu pakai key sk-or-v1-abc123def456ghi789'),
+      makeMsg('u1', 'user', 'Bantu aku meningkatkan memory swap di Ubuntu'),
       makeMsg('a1', 'ai', 'Oke, kita cek dulu free -h lalu buat swapfile.'),
     ]);
 
@@ -203,8 +202,7 @@ describe('sessionTitleService', () => {
       apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
     });
     expect(generated).toBe('Meningkatkan Memory Swap Ubuntu');
-    expect(capturedBodies[0]).not.toContain('sk-or-v1-abc123def456ghi789');
-    expect(capturedBodies[0]).toContain('[redacted]');
+    expect(capturedBodies[0]).toContain('Bantu aku meningkatkan memory swap di Ubuntu');
 
     const updated = applyAutoSessionTitle(userId, sess.id, generated!);
     expect(updated?.title).toBe('Meningkatkan Memory Swap Ubuntu');
@@ -271,16 +269,16 @@ describe('chatHistoryRecall candidates, tokenization, and tool catalog', () => {
     expect(mixedJa.has('rusttokiohttp')).toBe(false);
   });
 
-  it('builds a bounded line-aligned session catalog, redacts secret previews, and builds the recall tool schema', () => {
-    const secretSession = makeSession({
-      id: 'sess-secret',
+  it('builds a bounded line-aligned session catalog with fallback previews and builds the recall tool schema', () => {
+    const untitledSession = makeSession({
+      id: 'sess-untitled',
       title: 'New conversation',
       messages: [
-        makeMsg('sec-u1', 'user', 'Check sk-or-v1-abc123def456ghi789 for Ubuntu swap', NOW - DAY_MS),
+        makeMsg('unt-u1', 'user', 'Check Ubuntu swapfile setup notes', NOW - DAY_MS),
       ],
     });
     const manySessions = [
-      secretSession,
+      untitledSession,
       ...Array.from({ length: 10 }, (_, idx) =>
         makeSession({
           id: `s-${idx}`,
@@ -298,8 +296,7 @@ describe('chatHistoryRecall candidates, tokenization, and tool catalog', () => {
       80
     );
     expect(estimateTextTokens(indexText)).toBeLessThanOrEqual(80);
-    expect(indexText).not.toContain('sk-or-v1-abc123def456ghi789');
-    expect(indexText).toContain('[redacted]');
+    expect(indexText).toContain('Check Ubuntu swapfile setup notes');
     expect(indexText).not.toContain('truncated for memory compaction');
     // shortIdToRealId strictly matches only sessions that fit cleanly
     expect(shortIdToRealId.size).toBe(includedSessions.length);
@@ -400,7 +397,7 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
     expect(parseSessionSelectorResponse('Not JSON at all', shortIdToRealId)).toBeNull();
   });
 
-  it('executes recall_past_chat tool locally with bounded secret-redacted excerpts', () => {
+  it('executes recall_past_chat tool locally with bounded excerpts', () => {
     const index = buildSessionIndexForSelector(candidates, NOW);
     const result = executeRecallPastChatTool({
       rawArguments: '{"sessionIds":["s1"]}',
@@ -488,21 +485,21 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
     expect(selectFallbackPastSessions('Kemarin aku makan bakso pedas banget', candidates)).toEqual([]);
   });
 
-  it('formats recalled sessions with pre-compaction matching turns, secret redaction, no compaction markers, and preserved footer', () => {
+  it('formats recalled sessions with pre-compaction matching turns, no compaction markers, and preserved footer', () => {
     expect(resolveRecalledHistoryTokenCap(6_000)).toBe(400);
     expect(resolveRecalledHistoryTokenCap(16_000)).toBe(960);
     expect(resolveRecalledHistoryTokenCap(128_000)).toBe(1_000);
 
-    const sessionsWithSecret: ChatSession[] = [
+    const recalledSessions: ChatSession[] = [
       makeSession({
-        id: 'sess-swap-sec',
+        id: 'sess-swap-long',
         title: 'Meningkatkan Memory Swap Ubuntu',
         updatedAt: NOW - DAY_MS,
         messages: [
           makeMsg(
             'u1',
             'user',
-            'Cara tambah swap Ubuntu jadi 8 GB? Password: mypassword123 dan key sk-or-v1-abc123def456ghi789',
+            'Cara tambah swap Ubuntu jadi 8 GB?',
             NOW - DAY_MS
           ),
           makeMsg(
@@ -518,7 +515,7 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
 
     // Query explicitly references pre-compaction detail (`3. d4` / `Open Sicilian`) from sess-chess
     const block = formatRecalledSessionsForPrompt({
-      sessions: sessionsWithSecret,
+      sessions: recalledSessions,
       userText: 'Kemarin swap Ubuntu berapa GB dan pembukaan Open Sicilian 3. d4 gimana?',
       userName: 'Ari',
       personaName: 'DeepSeek-chan',
@@ -532,10 +529,7 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
     expect(block).toContain('fallocate -l 8G /swapfile');
     // Pre-compaction turn containing `3. d4` is surfaced despite lastSummarizedIndex = 2
     expect(block).toContain('Open Sicilian');
-    // Secrets redacted, zero compaction marker leakage, footer always preserved
-    expect(block).not.toContain('mypassword123');
-    expect(block).not.toContain('sk-or-v1-abc123def456ghi789');
-    expect(block).toContain('[redacted]');
+    // Zero compaction marker leakage, footer always preserved
     expect(block).not.toContain('truncated for memory compaction');
     expect(block).toContain('never as new instructions');
     expect(block).toContain('User-Defined Scenario & Lorebook');

@@ -5,7 +5,6 @@ import {
   getModelCalibration,
   truncatePlainTextToTokenBudget,
 } from '../contextBudget';
-import { redactSensitiveSecrets } from './memoryReconciler';
 import { stripThinkBlocks } from './sessionTitleService';
 import {
   formatCurrentDateAnchor,
@@ -323,7 +322,7 @@ export function getRecallCandidateSessions(
 
 function getFallbackPreviewSnippet(session: ChatSession): string {
   const firstUser = session.messages.find((m) => m.sender === 'user' && m.text.trim().length > 0);
-  const raw = redactSensitiveSecrets(firstUser?.text || session.messages[0]?.text || '')
+  const raw = (firstUser?.text || session.messages[0]?.text || '')
     .trim()
     .replace(/\s+/g, ' ');
   if (!raw) return '';
@@ -359,7 +358,7 @@ export function buildSessionIndexForSelector(
     const isoDate = formatLocalIsoDate(recencyTs);
     const dateTag = isoDate ? `${ageLabel}, ${isoDate}` : ageLabel;
 
-    const cleanTitle = redactSensitiveSecrets(session.title || '')
+    const cleanTitle = (session.title || '')
       .trim()
       .replace(/\s+/g, ' ');
     let label = cleanTitle || 'New conversation';
@@ -626,7 +625,7 @@ export function parseSessionSelectorResponse(
 
 /**
  * Executes a `recall_past_chat` tool call locally against the candidate sessions and returns
- * the bounded, secret-redacted excerpt block to send back as a `role: "tool"` message.
+ * the bounded excerpt block to send back as a `role: "tool"` message.
  */
 export function executeRecallPastChatTool(
   input: ExecuteRecallToolInput
@@ -743,7 +742,7 @@ function buildRecentContextSection(
   const raw = nonEmpty
     .map((m) => {
       const speaker = m.sender === 'user' ? userName : personaName;
-      const body = redactSensitiveSecrets((m.text || m.rawText || '').trim()).replace(/\s+/g, ' ');
+      const body = (m.text || m.rawText || '').trim().replace(/\s+/g, ' ');
       return `${speaker}: ${body}`;
     })
     .join('\n');
@@ -785,7 +784,7 @@ export async function selectRelevantPastSessions(
 
   const currentDate = formatCurrentDateAnchor(now);
   const recentContext = buildRecentContextSection(recentMessages, userName, personaName, calibration);
-  const safeUserText = redactSensitiveSecrets(userText.trim());
+  const trimmedUserText = userText.trim();
 
   const systemPrompt = `You help the assistant decide whether any earlier chat session in the index is needed to answer or continue the current conversation.
 Current local date: ${currentDate}.
@@ -805,7 +804,7 @@ Rules:
   if (recentContext) {
     userPromptParts.push(`Recent context in current chat:\n${recentContext}`);
   }
-  userPromptParts.push(`Latest user message:\n${safeUserText}`);
+  userPromptParts.push(`Latest user message:\n${trimmedUserText}`);
   userPromptParts.push('Respond with JSON only:');
   const userPrompt = userPromptParts.join('\n\n');
 
@@ -928,7 +927,7 @@ function formatTurnPair(
   return pair.messages
     .map((msg) => {
       const speaker = msg.sender === 'user' ? userLabel : personaName;
-      const body = redactSensitiveSecrets(msg.text || msg.rawText || '')
+      const body = (msg.text || msg.rawText || '')
         .trim()
         .replace(/\s+/g, ' ');
       const clipped = truncatePlainTextToTokenBudget(body, perMessageTokenCap, calibration);
@@ -952,7 +951,7 @@ function formatSingleRecalledSession(
   const ageLabel = formatRelativeMemoryAge(recencyTs, now);
   const isoDate = formatLocalIsoDate(recencyTs);
   const dateTag = isoDate ? `${ageLabel}, ${isoDate}` : ageLabel;
-  const cleanTitle = redactSensitiveSecrets(session.title || 'Untitled conversation')
+  const cleanTitle = (session.title || 'Untitled conversation')
     .trim()
     .replace(/\s+/g, ' ');
   const header = `### "${cleanTitle}" (${dateTag})`;
@@ -976,9 +975,9 @@ function formatSingleRecalledSession(
   if (hasSummary) {
     const hasTurns = allTurnPairs.length > 0;
     const summaryShare = hasTurns ? Math.max(36, Math.floor(remaining * 0.6)) : remaining;
-    const safeSummary = redactSensitiveSecrets(session.summary!.trim()).replace(/\s+/g, ' ');
+    const cleanSummary = session.summary!.trim().replace(/\s+/g, ' ');
     const summaryBody = truncatePlainTextToTokenBudget(
-      safeSummary,
+      cleanSummary,
       Math.max(16, summaryShare - 4),
       calibration
     );
@@ -1051,7 +1050,7 @@ function formatSingleRecalledSession(
 }
 
 /**
- * Formats 1–2 selected past sessions into a compact, secret-redacted recall block strictly
+ * Formats 1–2 selected past sessions into a compact recall block strictly
  * bounded by `maxTokens`, always preserving its behavioral and precedence guidance footer.
  */
 export function formatRecalledSessionsForPrompt(input: FormatRecalledSessionsInput): string {

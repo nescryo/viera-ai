@@ -159,7 +159,7 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
       setAddError(
         isAtCapacity
           ? 'Memory capacity reached. Delete an existing item first.'
-          : 'Could not save memory (duplicate or sensitive secret detected).'
+          : 'Could not save memory (duplicate or invalid content).'
       );
       return;
     }
@@ -189,7 +189,7 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
     }
     const updated = onEditMemory(id, trimmed, editCategory);
     if (!updated) {
-      setEditError('Could not update memory (duplicate or sensitive secret detected).');
+      setEditError('Could not update memory (duplicate or invalid content).');
       return;
     }
     cancelEdit();

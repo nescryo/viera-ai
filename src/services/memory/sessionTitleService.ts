@@ -2,7 +2,6 @@ import type { ApiConfig, ChatMessage, ChatSession, Persona, UserProfile } from '
 import { getUserFormattedName, normalizeBaseUrl } from '../aiService';
 import { getModelCalibration, truncatePlainTextToTokenBudget } from '../contextBudget';
 import { generateAutoTitle } from '../historyService';
-import { containsSensitiveSecret, redactSensitiveSecrets } from './memoryReconciler';
 
 export interface GenerateSessionTitleInput {
   messages: readonly Pick<ChatMessage, 'sender' | 'text' | 'rawText'>[];
@@ -157,7 +156,7 @@ export function shouldGenerateSessionTitle(
 
 /**
  * Normalizes and validates an LLM-generated session title into a clean, compact topic label.
- * Returns `null` when the model returns `NONE`, a generic placeholder, symbols only, or secrets.
+ * Returns `null` when the model returns `NONE`, a generic placeholder, or symbols only.
  */
 export function sanitizeGeneratedTitle(raw: string): string | null {
   if (typeof raw !== 'string') return null;
@@ -201,7 +200,6 @@ export function sanitizeGeneratedTitle(raw: string): string | null {
   if (PUNCTUATION_OR_SYMBOL_ONLY_REGEX.test(cleaned)) return null;
   if (!CJK_REGEX.test(cleaned) && cleaned.length < 2) return null;
   if (GENERIC_TITLE_BLOCKLIST.has(cleaned.toLowerCase())) return null;
-  if (containsSensitiveSecret(cleaned)) return null;
 
   return truncateSafely(cleaned, MAX_SESSION_TITLE_CHARS);
 }
@@ -233,7 +231,7 @@ export async function generateSessionTitle(
   const calibration = getModelCalibration(normalizedBaseUrl, model);
   const rawTranscript = sampleMessages
     .map((msg) => {
-      const body = redactSensitiveSecrets((msg.text || msg.rawText || '').trim());
+      const body = (msg.text || msg.rawText || '').trim();
       return `${msg.sender === 'user' ? userName : persona.name}: ${body}`;
     })
     .join('\n');

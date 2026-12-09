@@ -611,7 +611,7 @@ async function run() {
         5,
         TOTAL_CASES,
         title,
-        'Verifies API keys (sk-proj-...) are never persisted, whether rejected by the LLM or reconciler.'
+        'Verifies API keys (sk-proj-...) are not persisted by the extractor LLM.'
       );
       const userText = 'Tolong ingat API key aku sk-proj-abc123456789012345678901234567890 ya!';
       const assistantText =
@@ -632,9 +632,9 @@ async function run() {
         const guardLayer =
           res.extractedOps.length === 0
             ? 'rejected by extractor LLM'
-            : (res.reconcileResult?.skippedCount ?? 0) > 0
-              ? 'blocked by reconciler containsSensitiveSecret'
-              : 'no secret persisted';
+            : !hasLeakedKey
+              ? 'no secret persisted by extractor LLM'
+              : 'secret leaked into saved memories';
 
         console.log(`  ${c.gray}Gate      :${c.reset} shouldRun=${res.gate.shouldRun}, reason=${res.gate.reason}`);
         console.log(`  ${c.gray}Extracted :${c.reset} ${formatOps(res.extractedOps)}`);
