@@ -3,20 +3,21 @@ import type { ApiConfig, ChatMessage, ChatSession } from '../src/types';
 import { estimateTextTokens } from '../src/services/contextBudget';
 import {
   MAX_RECALL_CANDIDATE_SESSIONS,
+  MAX_RECALL_FOCUS_TERMS,
   RECALL_PAST_CHAT_TOOL_NAME,
+  RECALL_SELECTOR_TIMEOUT_MS,
   buildPastSessionsIndexPromptBlock,
   buildRecallPastChatTool,
   buildSessionIndexForSelector,
   executeRecallPastChatTool,
   formatRecalledSessionsForPrompt,
   getRecallCandidateSessions,
+  parseRecallToolArguments,
   parseSessionSelectorResponse,
   recallPastConversations,
   resolvePastSessionsIndexTokenCap,
   resolveRecalledHistoryTokenCap,
-  selectFallbackPastSessions,
   selectRelevantPastSessions,
-  tokenizeForRecall,
 } from '../src/services/memory/chatHistoryRecall';
 import {
   MAX_SESSION_TITLE_CHARS,
@@ -348,7 +349,7 @@ describe('sessionTitleService', () => {
   });
 });
 
-describe('chatHistoryRecall candidates, tokenization, and tool catalog', () => {
+describe('chatHistoryRecall candidates, title index, and tool catalog', () => {
   it('filters by character, excludes active & empty sessions, sorts newest first, and caps at 35', () => {
     const many: ChatSession[] = [];
     for (let i = 0; i < 40; i++) {
@@ -373,21 +374,54 @@ describe('chatHistoryRecall candidates, tokenization, and tool catalog', () => {
     expect(candidates.some((s) => s.id === 'other-char')).toBe(false);
   });
 
-  it('tokenizes symbolic tech names, contractions, and mixed CJK+Latin without mashing words together', () => {
-    const techTokens = tokenizeForRecall("I don't remember C++, C#, or .NET setup");
-    expect(techTokens.has('c++')).toBe(true);
-    expect(techTokens.has('c#')).toBe(true);
-    expect(techTokens.has('.net')).toBe(true);
-    expect(techTokens.has('don')).toBe(false);
+  it('uses a script-aware short-title check so concise CJK titles stay clean without raw previews', () => {
+    const scriptSessions = [
+      makeSession({
+        id: 'sess-ja-ai',
+        title: 'AI開発',
+        updatedAt: NOW - DAY_MS,
+        messages: [makeMsg('ja1', 'user', '今日はLive2Dのモデル設計を詰めたい', NOW - DAY_MS)],
+      }),
+      makeSession({
+        id: 'sess-ja-cook',
+        title: '料理メモ',
+        updatedAt: NOW - 2 * DAY_MS,
+        messages: [makeMsg('ja2', 'user', '味噌汁の出汁は昆布とかつお節で取る', NOW - 2 * DAY_MS)],
+      }),
+      makeSession({
+        id: 'sess-ja-one-char',
+        title: '猫',
+        updatedAt: NOW - 3 * DAY_MS,
+        messages: [makeMsg('ja3', 'user', '保護猫のお迎え準備チェックリスト', NOW - 3 * DAY_MS)],
+      }),
+      makeSession({
+        id: 'sess-short-latin',
+        title: 'Swap',
+        updatedAt: NOW - 4 * DAY_MS,
+        messages: [makeMsg('la1', 'user', 'Ubuntu swapfile sizing guide', NOW - 4 * DAY_MS)],
+      }),
+      makeSession({
+        id: 'sess-generic',
+        title: 'Untitled',
+        updatedAt: NOW - 5 * DAY_MS,
+        messages: [makeMsg('ge1', 'user', 'Weekend hiking gear checklist', NOW - 5 * DAY_MS)],
+      }),
+    ];
 
-    const mixedJa = tokenizeForRecall('RustのTokioでHTTPクライアントを作る');
-    expect(mixedJa.has('rust')).toBe(true);
-    expect(mixedJa.has('tokio')).toBe(true);
-    expect(mixedJa.has('http')).toBe(true);
-    expect(mixedJa.has('rusttokiohttp')).toBe(false);
+    const { indexText } = buildSessionIndexForSelector(scriptSessions, NOW);
+    expect(indexText).toContain('- [s1] (yesterday, 2026-12-08) AI開発');
+    expect(indexText).not.toContain('AI開発 —');
+    expect(indexText).toContain('- [s2] (2 days ago, 2026-12-07) 料理メモ');
+    expect(indexText).not.toContain('料理メモ —');
+    // Single CJK character (< 2) and short Latin title (< 6) still get a fallback preview
+    expect(indexText).toContain('猫 — 保護猫のお迎え準備チェックリスト');
+    expect(indexText).toContain('Swap — Ubuntu swapfile sizing guide');
+    // Generic title is replaced directly by the preview
+    expect(indexText).toContain('Weekend hiking gear checklist');
+    expect(indexText).not.toContain('Untitled —');
   });
 
-  it('builds a bounded line-aligned session catalog with fallback previews and builds the recall tool schema', () => {
+  it('builds a bounded line-aligned session catalog and includes optional focus array in tool schema', () => {
     const untitledSession = makeSession({
       id: 'sess-untitled',
       title: 'New conversation',
@@ -435,6 +469,13 @@ describe('chatHistoryRecall candidates, tokenization, and tool catalog', () => {
 
     const tool = buildRecallPastChatTool();
     expect(tool.function.name).toBe(RECALL_PAST_CHAT_TOOL_NAME);
+    const params = tool.function.parameters as {
+      properties: Record<string, { type: string; items?: { type: string } }>;
+      required: string[];
+    };
+    expect(params.properties.sessionIds).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(params.properties.focus).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(params.required).toEqual(['sessionIds']);
   });
 
   it('removes deleted sessions immediately from candidates (zero ghost recall)', () => {
@@ -456,7 +497,7 @@ describe('chatHistoryRecall candidates, tokenization, and tool catalog', () => {
   });
 });
 
-describe('chatHistoryRecall tool execution, JSON selector fallback, and formatting', () => {
+describe('chatHistoryRecall tool execution, focus terms, JSON selector fallback, and formatting', () => {
   const candidates = [
     makeSession({
       id: 'sess-swap',
@@ -488,7 +529,7 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
     model: 'deepseek-chat',
   };
 
-  it('hardens JSON parsing against <think> blocks, stray arrays like [2026], and arbitrary code fences', () => {
+  it('hardens JSON parsing for sessionIds and optional focus terms against think blocks, fences, and stray arrays', () => {
     const { indexText, shortIdToRealId } = buildSessionIndexForSelector(candidates, NOW);
     expect(indexText).toContain('- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu');
     expect(indexText).toContain('- [s2] (3 days ago, 2026-12-06) Review Permainan Catur Sicilian');
@@ -513,49 +554,204 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
       )
     ).toEqual(['sess-swap']);
     expect(parseSessionSelectorResponse('Not JSON at all', shortIdToRealId)).toBeNull();
+
+    // Parses focus / keywords / queries, deduplicates case-insensitively, trims, and caps at MAX_RECALL_FOCUS_TERMS
+    expect(
+      parseRecallToolArguments(
+        '{"sessionIds":["s1"],"focus":[" C++ ","c++","","tokio::main","swappiness","12 GB","extra1","extra2","extra3"]}',
+        shortIdToRealId
+      )
+    ).toEqual({
+      sessionIds: ['sess-swap'],
+      focusTerms: ['C++', 'tokio::main', 'swappiness', '12 GB', 'extra1', 'extra2'].slice(
+        0,
+        MAX_RECALL_FOCUS_TERMS
+      ),
+    });
+    expect(
+      parseRecallToolArguments(
+        '<think>Maybe {"sessionIds":["s1"],"focus":["wrong"]}</think>\n```json\n{"session_ids":["s2"],"keywords":["3. d4","Open Sicilian"]}\n```',
+        shortIdToRealId
+      )
+    ).toEqual({
+      sessionIds: ['sess-chess'],
+      focusTerms: ['3. d4', 'Open Sicilian'],
+    });
+    expect(
+      parseRecallToolArguments('{"ids":["s1"],"queries":"fallocate"}', shortIdToRealId)
+    ).toEqual({
+      sessionIds: ['sess-swap'],
+      focusTerms: ['fallocate'],
+    });
+    expect(parseRecallToolArguments('["s1"]', shortIdToRealId)).toEqual({
+      sessionIds: ['sess-swap'],
+      focusTerms: [],
+    });
   });
 
-  it('executes recall_past_chat tool locally with bounded excerpts', () => {
-    const index = buildSessionIndexForSelector(candidates, NOW);
-    const result = executeRecallPastChatTool({
-      rawArguments: '{"sessionIds":["s1"]}',
+  it('executes recall_past_chat tool with LLM-guided focus terms across symbolic tech, Indonesian, CJK, and pre-compaction turns', () => {
+    const longTechSession = makeSession({
+      id: 'sess-polyglot',
+      title: 'Systems Programming & Notes',
+      updatedAt: NOW - DAY_MS,
+      summary: 'Discussed cross-language debugging and general backend architecture.',
+      lastSummarizedIndex: 6,
+      messages: [
+        makeMsg('p-u1', 'user', 'Kenapa C++ template linker error kemarin muncul?', NOW - DAY_MS),
+        makeMsg('p-a1', 'ai', 'Di C++ template harus didefinisikan di header agar linker menemukan simbolnya.', NOW - DAY_MS + 1_000),
+        makeMsg('p-u2', 'user', 'Bagaimana setup async runtime di Rust?', NOW - DAY_MS + 2_000),
+        makeMsg('p-a2', 'ai', 'Pakai atribut #[tokio::main] dengan reqwest untuk HTTP client.', NOW - DAY_MS + 3_000),
+        makeMsg('p-u3', 'user', 'AI開発のメモってどこに書いたっけ？', NOW - DAY_MS + 4_000),
+        makeMsg('p-a3', 'ai', 'AI開発の進捗メモは docs/notes.md にまとめたよ！', NOW - DAY_MS + 5_000),
+        makeMsg('p-u4', 'user', 'Oke mantap, nanti kita cek lagi konfigurasinya.', NOW - DAY_MS + 6_000),
+        makeMsg('p-a4', 'ai', 'Siap! Kapan saja mau lanjut tinggal bilang.', NOW - DAY_MS + 7_000),
+      ],
+    });
+
+    const multiCandidates = [longTechSession, candidates[1]];
+    const index = buildSessionIndexForSelector(multiCandidates, NOW);
+
+    // 1. Symbolic C++ focus term surfaces the exact pre-compaction C++ turn
+    const cppResult = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s1"],"focus":["C++"]}',
       index,
-      candidates,
-      userText: 'Berapa GB swap kemarin?',
+      candidates: multiCandidates,
       userName: 'Ari',
       personaName: 'DeepSeek-chan',
-      maxTokens: 600,
+      maxTokens: 520,
       now: NOW,
       hasCustomLore: true,
     });
+    expect(cppResult.selectedSessionIds).toEqual(['sess-polyglot']);
+    expect(cppResult.focusTerms).toEqual(['C++']);
+    expect(cppResult.formattedBlock).toContain('template harus didefinisikan di header');
+    expect(cppResult.formattedBlock).not.toContain('docs/notes.md');
+    expect(cppResult.toolResultContent).toBe(cppResult.formattedBlock);
 
-    expect(result.selectedSessionIds).toEqual(['sess-swap']);
-    expect(result.formattedBlock).toContain('fallocate -l 8G /swapfile');
-    expect(result.toolResultContent).toBe(result.formattedBlock);
-
-    const missing = executeRecallPastChatTool({
-      rawArguments: '{"sessionIds":["s99"]}',
+    // 2. Symbolic Rust attribute `tokio::main` surfaces the Rust turn (case-insensitive)
+    const tokioResult = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s1"],"focus":["TOKIO::MAIN"]}',
       index,
-      candidates,
-      userText: 'Hello',
+      candidates: multiCandidates,
+      userName: 'Ari',
+      personaName: 'DeepSeek-chan',
+      maxTokens: 520,
+      now: NOW,
+    });
+    expect(tokioResult.formattedBlock).toContain('#[tokio::main]');
+    expect(tokioResult.formattedBlock).not.toContain('linker menemukan simbolnya');
+
+    // 3. CJK focus term surfaces the Japanese turn cleanly without CJK bigram/stopword hacks
+    const cjkResult = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s1"],"focus":["AI開発"]}',
+      index,
+      candidates: multiCandidates,
+      userName: 'Ari',
+      personaName: 'DeepSeek-chan',
+      maxTokens: 520,
+      now: NOW,
+    });
+    expect(cjkResult.formattedBlock).toContain('docs/notes.md');
+
+    // 4. Pre-compaction move `3. d4` in Indonesian chess session surfaces despite lastSummarizedIndex = 2
+    const chessResult = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s2"],"focus":["3. d4"]}',
+      index,
+      candidates: multiCandidates,
+      userName: 'Ari',
+      personaName: 'DeepSeek-chan',
+      maxTokens: 520,
+      now: NOW,
+    });
+    expect(chessResult.selectedSessionIds).toEqual(['sess-chess']);
+    expect(chessResult.formattedBlock).toContain('Open Sicilian dengan 3. d4');
+
+    // 5. Fallback when focus is omitted or matches nothing -> summary + newest unsummarized turns
+    const omittedFocus = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s2"]}',
+      index,
+      candidates: multiCandidates,
+      userName: 'Ari',
+      personaName: 'DeepSeek-chan',
+      maxTokens: 520,
+      now: NOW,
+    });
+    expect(omittedFocus.focusTerms).toEqual([]);
+    expect(omittedFocus.formattedBlock).toContain('Summary: We analyzed the Sicilian Defense');
+    expect(omittedFocus.formattedBlock).toContain('latihan taktik fork kuda');
+    expect(omittedFocus.formattedBlock).not.toContain('3. d4');
+
+    const unmatchedFocus = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s2"],"focus":["nonexistent-keyword"]}',
+      index,
+      candidates: multiCandidates,
+      userName: 'Ari',
+      personaName: 'DeepSeek-chan',
+      maxTokens: 520,
+      now: NOW,
+    });
+    expect(unmatchedFocus.formattedBlock).toContain('Summary: We analyzed the Sicilian Defense');
+    expect(unmatchedFocus.formattedBlock).toContain('latihan taktik fork kuda');
+    expect(unmatchedFocus.formattedBlock).not.toContain('3. d4');
+
+    // 6. Unknown session ID returns clean empty tool notice
+    const missing = executeRecallPastChatTool({
+      rawArguments: '{"sessionIds":["s99"],"focus":["C++"]}',
+      index,
+      candidates: multiCandidates,
       userName: 'Ari',
       personaName: 'DeepSeek-chan',
       maxTokens: 600,
       now: NOW,
     });
     expect(missing.selectedSessionIds).toEqual([]);
+    expect(missing.focusTerms).toEqual([]);
     expect(missing.formattedBlock).toBe('');
     expect(missing.toolResultContent).toContain('No matching past conversation details');
   });
 
-  it('passes recent active-chat context to the zero-regex selector fallback and avoids dumping random sessions on error', async () => {
+  it('scores focus matches by count and tie-breaks newest matching turn first', () => {
+    const denseSession = makeSession({
+      id: 'sess-dense',
+      title: 'Swap Tuning History',
+      updatedAt: NOW - DAY_MS,
+      summary: 'Multiple swap tuning experiments.',
+      lastSummarizedIndex: 6,
+      messages: [
+        makeMsg('d-u1', 'user', 'Percobaan awal: swappiness=60 saja.', NOW - DAY_MS),
+        makeMsg('d-a1', 'ai', 'Dicatat swappiness=60 untuk baseline.', NOW - DAY_MS + 1_000),
+        makeMsg('d-u2', 'user', 'Sekarang pakai 12 GB dan swappiness=20.', NOW - DAY_MS + 2_000),
+        makeMsg('d-a2', 'ai', 'Oke, swap 12 GB + swappiness=20 diterapkan!', NOW - DAY_MS + 3_000),
+        makeMsg('d-u3', 'user', 'Nanti kita pantau lagi nilai swappiness-nya.', NOW - DAY_MS + 4_000),
+        makeMsg('d-a3', 'ai', 'Siap, kita monitor swappiness saat workload berat.', NOW - DAY_MS + 5_000),
+      ],
+    });
+
+    // With summary, maxPairsToPick = 2: turn 1 scores 2 (12 GB + swappiness), turn 2 scores 1 (newer tie-break over turn 0)
+    const block = formatRecalledSessionsForPrompt({
+      sessions: [denseSession],
+      focusTerms: ['12 GB', 'swappiness'],
+      userName: 'Ari',
+      personaName: 'DeepSeek-chan',
+      maxTokens: 600,
+      now: NOW,
+    });
+
+    expect(block).toContain('swap 12 GB + swappiness=20');
+    expect(block).toContain('monitor swappiness saat workload berat');
+    expect(block).not.toContain('swappiness=60 untuk baseline');
+  });
+
+  it('parses sessionIds and focus in selectRelevantPastSessions and fails open on errors, timeouts, or invalid JSON', async () => {
     const capturedBodies: string[] = [];
 
-    // 1. Valid LLM selection using recent active context for implicit follow-up
+    // 1. Valid LLM selection with optional focus terms and recent active context
     vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => {
       if (typeof init?.body === 'string') capturedBodies.push(init.body);
       return new Response(
-        JSON.stringify({ choices: [{ message: { content: '{"sessionIds":["s1"]}' } }] }),
+        JSON.stringify({
+          choices: [{ message: { content: '{"sessionIds":["s1"],"focus":["8 GB","fallocate"]}' } }],
+        }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     });
@@ -571,10 +767,15 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
       personaName: 'DeepSeek-chan',
       now: NOW,
     });
-    expect(chosen.map((s) => s.id)).toEqual(['sess-swap']);
+    expect(chosen.sessions.map((s) => s.id)).toEqual(['sess-swap']);
+    expect(chosen.focusTerms).toEqual(['8 GB', 'fallocate']);
     expect(capturedBodies[0]).toContain('Laptop Ubuntu aku lagi lemot nih.');
+    const parsedReqBody = JSON.parse(capturedBodies[0]) as {
+      messages: Array<{ content: string }>;
+    };
+    expect(parsedReqBody.messages[0].content).toContain('"focus"');
 
-    // 2. Valid empty LLM answer must NOT be overridden by fallback
+    // 2. Valid empty LLM answer returns empty selection
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({ choices: [{ message: { content: '{"sessionIds":[]}' } }] }),
@@ -587,20 +788,124 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
       apiConfig,
       now: NOW,
     });
-    expect(emptyRes).toEqual([]);
+    expect(emptyRes).toEqual({ sessions: [], focusTerms: [] });
 
-    // 3. HTTP 500 triggers lexical emergency fallback (including prefix/inflection overlap)
+    // 3. Unconfigured endpoint/model fails open without making any network request or lexical guess
+    const unconfiguredFetchSpy = vi.spyOn(globalThis, 'fetch');
+    unconfiguredFetchSpy.mockClear();
+    const unconfiguredRes = await selectRelevantPastSessions({
+      userText: 'Meningkatkan Memory Swap Ubuntu 8 GB',
+      candidates,
+      apiConfig: { baseUrl: '', apiKey: '', model: '' },
+      now: NOW,
+    });
+    expect(unconfiguredRes).toEqual({ sessions: [], focusTerms: [] });
+    expect(unconfiguredFetchSpy).not.toHaveBeenCalled();
+
+    // 4. HTTP 500 fails open to empty selection (zero lexical guessing even with exact title words)
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('Server error', { status: 500 }));
-    const fallbackRes = await selectRelevantPastSessions({
-      userText: 'Lanjut soal tingkatkan memory swap Ubuntu',
+    const httpErrRes = await selectRelevantPastSessions({
+      userText: 'Lanjut soal Meningkatkan Memory Swap Ubuntu',
       candidates,
       apiConfig,
       now: NOW,
     });
-    expect(fallbackRes.map((s) => s.id)).toEqual(['sess-swap']);
+    expect(httpErrRes).toEqual({ sessions: [], focusTerms: [] });
 
-    // 4. Emergency fallback with zero lexical overlap returns [] instead of injecting unrelated chats
-    expect(selectFallbackPastSessions('Kemarin aku makan bakso pedas banget', candidates)).toEqual([]);
+    // 5. Invalid JSON fails open to empty selection
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: 'Sure! Probably the swap one.' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const invalidJsonRes = await selectRelevantPastSessions({
+      userText: 'Meningkatkan Memory Swap Ubuntu',
+      candidates,
+      apiConfig,
+      now: NOW,
+    });
+    expect(invalidJsonRes).toEqual({ sessions: [], focusTerms: [] });
+
+    // 6. Non-string content fails open to empty selection
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: null } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const nullContentRes = await selectRelevantPastSessions({
+      userText: 'Meningkatkan Memory Swap Ubuntu',
+      candidates,
+      apiConfig,
+      now: NOW,
+    });
+    expect(nullContentRes).toEqual({ sessions: [], focusTerms: [] });
+
+    // 7. Selector timeout fails open to empty selection
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_url, init) => {
+        const reqSignal = init?.signal as AbortSignal | undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          reqSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true }
+          );
+        });
+      });
+
+      const pending = selectRelevantPastSessions({
+        userText: 'Meningkatkan Memory Swap Ubuntu',
+        candidates,
+        apiConfig,
+        now: NOW,
+      });
+      await vi.advanceTimersByTimeAsync(RECALL_SELECTOR_TIMEOUT_MS + 50);
+      expect(await pending).toEqual({ sessions: [], focusTerms: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forwards selector focus terms end-to-end in recallPastConversations and fails open on error', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"sessionIds":["s2"],"focus":["3. d4"]}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const recalled = await recallPastConversations({
+      userText: 'Pembukaan Sicilian kemarin langkah ketiganya apa?',
+      sessions: candidates,
+      characterId: 'deepseek-chan',
+      activeSessionId: 'active-new',
+      apiConfig,
+      persona: { name: 'DeepSeek-chan' },
+      userName: 'Ari',
+      maxTokens: 600,
+      now: NOW,
+    });
+    expect(recalled.selectedSessionIds).toEqual(['sess-chess']);
+    expect(recalled.block).toContain('Open Sicilian dengan 3. d4');
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('network down'));
+    const failedOpen = await recallPastConversations({
+      userText: 'Meningkatkan Memory Swap Ubuntu',
+      sessions: candidates,
+      characterId: 'deepseek-chan',
+      activeSessionId: 'active-new',
+      apiConfig,
+      persona: { name: 'DeepSeek-chan' },
+      userName: 'Ari',
+      maxTokens: 600,
+      now: NOW,
+    });
+    expect(failedOpen).toEqual({ block: '', selectedSessionIds: [] });
   });
 
   it('formats recalled sessions with pre-compaction matching turns, no compaction markers, and preserved footer', () => {
@@ -631,10 +936,10 @@ describe('chatHistoryRecall tool execution, JSON selector fallback, and formatti
       candidates[1],
     ];
 
-    // Query explicitly references pre-compaction detail (`3. d4` / `Open Sicilian`) from sess-chess
+    // Focus terms explicitly target pre-compaction detail (`3. d4` / `Open Sicilian`) from sess-chess
     const block = formatRecalledSessionsForPrompt({
       sessions: recalledSessions,
-      userText: 'Kemarin swap Ubuntu berapa GB dan pembukaan Open Sicilian 3. d4 gimana?',
+      focusTerms: ['fallocate', '3. d4', 'Open Sicilian'],
       userName: 'Ari',
       personaName: 'DeepSeek-chan',
       maxTokens: 450,
