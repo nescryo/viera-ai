@@ -1,7 +1,8 @@
 import type { ApiConfig, ChatMessage, ChatSession, Persona, UserProfile } from '../../types';
 import { getUserFormattedName, normalizeBaseUrl } from '../aiService';
-import { getModelCalibration, truncateTextToTokenBudget } from '../contextBudget';
+import { getModelCalibration, truncatePlainTextToTokenBudget } from '../contextBudget';
 import { generateAutoTitle } from '../historyService';
+import { containsSensitiveSecret, redactSensitiveSecrets } from './memoryReconciler';
 
 export interface GenerateSessionTitleInput {
   messages: readonly Pick<ChatMessage, 'sender' | 'text' | 'rawText'>[];
@@ -17,9 +18,9 @@ const TITLE_TIMEOUT_MS = 10_000;
 const MAX_TITLE_TRANSCRIPT_TOKENS = 500;
 const CJK_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
 const PUNCTUATION_OR_SYMBOL_ONLY_REGEX = /^[\s\p{P}\p{S}]+$/u;
-
-const PHATIC_OR_TEST_ONLY_PATTERN =
-  /^(?:(?:tes+|test(?:ing)?|cek|check|ping|ok+|oke+|okay+|k|kk|sip+|siap|mantap|nice|cool|great|good|wow|yay|yup|yep|nope|yes|no|ya+|iya+|yah|nggak|enggak|gak|ga|tidak|thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|thx|ty|makasih(?:\s+banyak)?|terima\s+kasih(?:\s+banyak)?|sama-?sama|haha(?:ha)*|hehe(?:he)*|hihi(?:hi)*|wkwk(?:wk)*|lol+|lmao+|rofl|hmm+|uh+|umm+|oh+|ah+|eh+|halo+|hai+|hi+|hey+|hello+|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|good\s+(?:morning|afternoon|evening|night)|bye+|dadah|おはよう(?:ございます)?|こんにちは|こんばんは|ありがとう(?:ございます)?|はい|うん|了解|おやすみ|テスト|w+|草)[\s!?.,~…]*)+$/i;
+const DIGITS_ONLY_REGEX = /^[\s\d]+$/;
+const THINK_BLOCK_REGEX = /<think\b[^>]*>[\s\S]*?<\/think>/gi;
+const UNCLOSED_THINK_REGEX = /<think\b[^>]*>[\s\S]*$/i;
 
 const GENERIC_TITLE_BLOCKLIST = new Set([
   'new conversation',
@@ -30,8 +31,19 @@ const GENERIC_TITLE_BLOCKLIST = new Set([
   'percakapan baru',
   'obrolan baru',
   'none',
+  'skip',
+  'no topic',
   'n/a',
 ]);
+
+const QUOTE_PAIRS: readonly [string, string][] = [
+  ['"', '"'],
+  ["'", "'"],
+  ['“', '”'],
+  ['‘', '’'],
+  ['「', '」'],
+  ['『', '』'],
+];
 
 function truncateSafely(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -40,24 +52,75 @@ function truncateSafely(text: string, maxChars: number): string {
   if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
     end -= 1;
   }
-  return text.slice(0, end).trimEnd();
+  let sliced = text.slice(0, end).trimEnd();
+  if (end < text.length && !/\s/.test(text[end] ?? '')) {
+    const lastSpace = sliced.lastIndexOf(' ');
+    if (lastSpace > Math.floor(sliced.length * 0.7)) {
+      sliced = sliced.slice(0, lastSpace).trimEnd();
+    }
+  }
+  return sliced;
+}
+
+function unwrapOuterMatchingQuotes(text: string): string {
+  let cleaned = text.trim();
+  let changed = true;
+
+  while (changed && cleaned.length >= 2) {
+    changed = false;
+    for (const [open, close] of QUOTE_PAIRS) {
+      if (!cleaned.startsWith(open) || !cleaned.endsWith(close)) continue;
+      const inner = cleaned.slice(open.length, cleaned.length - close.length);
+
+      if (open === close) {
+        if (inner.includes(open) && !(inner.startsWith(open) && inner.endsWith(close))) {
+          continue;
+        }
+      } else {
+        let depth = 0;
+        let closesEarly = false;
+        for (let i = 0; i < cleaned.length; i++) {
+          if (cleaned[i] === open) depth += 1;
+          else if (cleaned[i] === close) depth -= 1;
+          if (depth === 0 && i < cleaned.length - 1) {
+            closesEarly = true;
+            break;
+          }
+        }
+        if (closesEarly || depth !== 0) continue;
+      }
+
+      cleaned = inner.trim();
+      changed = true;
+      break;
+    }
+  }
+
+  return cleaned;
 }
 
 /**
- * Returns true when a user message carries enough topical signal to generate
- * a meaningful conversation title (filtering out greetings, pings, and test messages).
+ * Strips `<think>...</think>` reasoning blocks (including unclosed trailing blocks) from LLM output.
+ */
+export function stripThinkBlocks(text: string): string {
+  return text.replace(THINK_BLOCK_REGEX, '').replace(UNCLOSED_THINK_REGEX, '').trim();
+}
+
+/**
+ * Performs a minimal structural check (non-empty, not purely punctuation/emojis/digits)
+ * before letting the title LLM itself decide whether the conversation has a real topic or `NONE`.
  */
 export function isSubstantiveForTitle(text: string): boolean {
   const cleaned = (text || '').trim().replace(/\s+/g, ' ');
   if (!cleaned) return false;
   if (PUNCTUATION_OR_SYMBOL_ONLY_REGEX.test(cleaned)) return false;
-  if (PHATIC_OR_TEST_ONLY_PATTERN.test(cleaned)) return false;
-  if (!CJK_REGEX.test(cleaned) && cleaned.length < 4) return false;
+  if (DIGITS_ONLY_REGEX.test(cleaned)) return false;
+  if (!CJK_REGEX.test(cleaned) && cleaned.length < 2) return false;
   return true;
 }
 
 /**
- * Checks whether a session is eligible for 1x background LLM auto-titling without
+ * Checks whether a session is eligible for background LLM auto-titling without
  * ever overwriting a manual rename or an already auto-titled session.
  */
 export function shouldGenerateSessionTitle(
@@ -94,14 +157,15 @@ export function shouldGenerateSessionTitle(
 
 /**
  * Normalizes and validates an LLM-generated session title into a clean, compact topic label.
+ * Returns `null` when the model returns `NONE`, a generic placeholder, symbols only, or secrets.
  */
 export function sanitizeGeneratedTitle(raw: string): string | null {
   if (typeof raw !== 'string') return null;
 
-  let cleaned = raw.trim();
+  let cleaned = stripThinkBlocks(raw);
   if (!cleaned) return null;
 
-  const fenceMatch = cleaned.match(/```(?:\w+)?\s*([\s\S]*?)```/);
+  const fenceMatch = cleaned.match(/```[^\r\n]*\r?\n?([\s\S]*?)```/);
   if (fenceMatch && fenceMatch[1]?.trim()) {
     cleaned = fenceMatch[1].trim();
   }
@@ -112,21 +176,21 @@ export function sanitizeGeneratedTitle(raw: string): string | null {
     .find((line) => line.length > 0);
   if (!firstLine) return null;
 
+  // Strip markdown formatting before prefix labels so patterns like `**Title:** Foo` clean properly.
   cleaned = firstLine
-    .replace(/^(?:title|judul|topic|topik|subject)\s*[:：-]\s*/i, '')
     .replace(/^#+\s*/, '')
+    .replace(/^[-*•]\s+/, '')
+    .replace(/^\d+[.)]\s+/, '')
     .replace(/\*\*/g, '')
+    .replace(/__/g, '')
     .replace(/`/g, '')
     .trim();
 
-  // Strip symmetric wrapping quotes repeatedly in case the model nested them.
-  let prev = '';
-  while (cleaned !== prev) {
-    prev = cleaned;
-    cleaned = cleaned
-      .replace(/^["'“”‘’「『](.*)["'“”‘’」』]$/, '$1')
-      .trim();
-  }
+  cleaned = cleaned
+    .replace(/^(?:title|judul|topic|topik|subject|タイトル|件名|トピック)\s*[:：-]\s*/i, '')
+    .trim();
+
+  cleaned = unwrapOuterMatchingQuotes(cleaned);
 
   cleaned = cleaned
     .replace(/\s+/g, ' ')
@@ -134,14 +198,17 @@ export function sanitizeGeneratedTitle(raw: string): string | null {
     .trim();
 
   if (!cleaned) return null;
+  if (PUNCTUATION_OR_SYMBOL_ONLY_REGEX.test(cleaned)) return null;
   if (!CJK_REGEX.test(cleaned) && cleaned.length < 2) return null;
   if (GENERIC_TITLE_BLOCKLIST.has(cleaned.toLowerCase())) return null;
+  if (containsSensitiveSecret(cleaned)) return null;
 
   return truncateSafely(cleaned, MAX_SESSION_TITLE_CHARS);
 }
 
 /**
- * Generates a concise 3–7 word descriptive topic title for a conversation in the background.
+ * Generates a concise descriptive topic title for a conversation in the background.
+ * Instructs the LLM to return `NONE` when the conversation is still only greetings or small talk.
  * Fails silently by returning `null` so chat flow is never interrupted.
  */
 export async function generateSessionTitle(
@@ -165,20 +232,26 @@ export async function generateSessionTitle(
   const userName = getUserFormattedName(userProfile) || 'User';
   const calibration = getModelCalibration(normalizedBaseUrl, model);
   const rawTranscript = sampleMessages
-    .map((msg) => `${msg.sender === 'user' ? userName : persona.name}: ${msg.text || msg.rawText}`)
+    .map((msg) => {
+      const body = redactSensitiveSecrets((msg.text || msg.rawText || '').trim());
+      return `${msg.sender === 'user' ? userName : persona.name}: ${body}`;
+    })
     .join('\n');
-  const transcript = truncateTextToTokenBudget(
+  const transcript = truncatePlainTextToTokenBudget(
     rawTranscript,
     MAX_TITLE_TRANSCRIPT_TOKENS,
     calibration
   );
 
-  const systemPrompt = `You generate ultra-concise conversation titles for a chat history search index.
+  const systemPrompt = `You generate concise, natural conversation titles for a chat history sidebar and memory index.
 Rules:
-- Return ONLY the plain title text (3 to 7 words, max ${MAX_SESSION_TITLE_CHARS} characters).
-- Capture the concrete topic, task, or subject discussed so it is easy to find later.
-- Match the primary language of the user's messages (e.g., Indonesian, English, or Japanese).
-- Do NOT include quotes, markdown, numbering, prefixes like "Title:", emojis, or trailing periods.`;
+- If the conversation so far is ONLY greetings, check-ins, laughter, or test messages with no concrete topic, story, or subject yet, output exactly: NONE
+- Otherwise, return ONLY the plain title text: 3 to 7 words for spaced languages, or about 8 to 24 characters for Japanese/CJK (max ${MAX_SESSION_TITLE_CHARS} characters).
+- Match the primary language of the user's messages.
+- Keep specific names, tools, projects, games, or subjects so the conversation is easy to find and recall later, while sounding natural for casual or personal chats too.
+- Ignore opening small talk and focus on the main subject.
+- Avoid filler prefixes like "Chat about", "Discussion of", "Pembahasan tentang", "Diskusi mengenai", or "Title:".
+- Never include passwords, API keys, quotes, markdown, numbering, emojis, or trailing periods.`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), TITLE_TIMEOUT_MS);
@@ -212,11 +285,11 @@ Rules:
         model,
         messages: [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: `Conversation excerpt:\n${transcript}\n\nTitle:` },
+          { role: 'user', content: `Conversation excerpt:\n${transcript}\n\nTitle (or NONE):` },
         ],
         temperature: 0.2,
         // Generous headroom so reasoning-enabled models do not exhaust max_tokens before emitting content.
-        max_tokens: 256,
+        max_tokens: 512,
         stream: false,
       }),
       signal: controller.signal,

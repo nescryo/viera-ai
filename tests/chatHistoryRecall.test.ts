@@ -88,29 +88,33 @@ afterEach(() => {
 });
 
 describe('sessionTitleService', () => {
-  it('filters phatic, test, and trivial messages while accepting topical turns', () => {
+  it('applies a minimal structural guard without a brittle phatic regex (and runs linearly on long laughter)', () => {
     expect(isSubstantiveForTitle('')).toBe(false);
-    expect(isSubstantiveForTitle('Halo!')).toBe(false);
-    expect(isSubstantiveForTitle('tes')).toBe(false);
-    expect(isSubstantiveForTitle('ok makasih wkwk')).toBe(false);
-    expect(isSubstantiveForTitle('おはよう')).toBe(false);
+    expect(isSubstantiveForTitle('   ')).toBe(false);
     expect(isSubstantiveForTitle('😂😂')).toBe(false);
+    expect(isSubstantiveForTitle('???')).toBe(false);
+    expect(isSubstantiveForTitle('12345')).toBe(false);
+    expect(isSubstantiveForTitle('a')).toBe(false);
+
+    // Words like "know" / "now" and long Indonesian laughter must never be rejected or stall regex backtracking
+    expect(isSubstantiveForTitle('know')).toBe(true);
+    expect(isSubstantiveForTitle('now')).toBe(true);
+    expect(isSubstantiveForTitle('wkwk'.repeat(40) + ' kocak banget')).toBe(true);
     expect(isSubstantiveForTitle('Tolong bantu naikin memory swap di Ubuntu')).toBe(true);
-    expect(isSubstantiveForTitle('Debugging Rust async traits')).toBe(true);
     expect(isSubstantiveForTitle('Rustの非同期処理')).toBe(true);
   });
 
-  it('guards auto-titling so phatic turns, manual renames, and legacy custom titles are never overwritten', () => {
-    const phaticMessages = [
-      makeMsg('u1', 'user', 'Halo pagi!'),
-      makeMsg('a1', 'ai', 'Halo juga!'),
+  it('guards auto-titling so symbol-only turns, manual renames, and legacy custom titles are never overwritten', () => {
+    const emojiOnlyMessages = [
+      makeMsg('u1', 'user', '😂😂'),
+      makeMsg('a1', 'ai', 'Haha!'),
     ];
     expect(
-      shouldGenerateSessionTitle({ title: 'New conversation', titleSource: 'default' }, phaticMessages)
+      shouldGenerateSessionTitle({ title: 'New conversation', titleSource: 'default' }, emojiOnlyMessages)
     ).toBe(false);
 
     const substantiveMessages = [
-      ...phaticMessages,
+      ...emojiOnlyMessages,
       makeMsg('u2', 'user', 'Bantu aku meningkatkan memory swap Ubuntu jadi 8 GB'),
       makeMsg('a2', 'ai', 'Siap, kita bisa pakai fallocate untuk swapfile 8 GB.'),
     ];
@@ -136,37 +140,57 @@ describe('sessionTitleService', () => {
     ).toBe(true);
   });
 
-  it('sanitizes quotes, prefixes, markdown, and rejects generic placeholder titles', () => {
+  it('sanitizes think blocks, markdown prefixes, quotes, and rejects NONE, emojis, or secrets', () => {
     expect(sanitizeGeneratedTitle('Title: "Meningkatkan Memory Swap Ubuntu."')).toBe(
       'Meningkatkan Memory Swap Ubuntu'
     );
-    expect(sanitizeGeneratedTitle('```text\n**Saved Vs Episodic Memory Design**\n```')).toBe(
+    expect(sanitizeGeneratedTitle('**Title:** Meningkatkan Memory Swap Ubuntu')).toBe(
+      'Meningkatkan Memory Swap Ubuntu'
+    );
+    expect(sanitizeGeneratedTitle('## Title: Swap Ubuntu')).toBe('Swap Ubuntu');
+    expect(sanitizeGeneratedTitle('タイトル: 「Rustの非同期設計」')).toBe('Rustの非同期設計');
+    expect(sanitizeGeneratedTitle('```plain-text\n**Saved Vs Episodic Memory Design**\n```')).toBe(
       'Saved Vs Episodic Memory Design'
     );
-    expect(sanitizeGeneratedTitle('「Rustの非同期設計」')).toBe('Rustの非同期設計');
+    expect(
+      sanitizeGeneratedTitle('<think>\nLet me pick a title...\n</think>\nMeningkatkan Memory Swap Ubuntu')
+    ).toBe('Meningkatkan Memory Swap Ubuntu');
+    // Unclosed <think> should never leak `<think>` as a permanent session title
+    expect(sanitizeGeneratedTitle('<think>\nStill thinking without closing tag')).toBeNull();
+    // Preserves legitimate internal quote pairs instead of breaking them
+    expect(sanitizeGeneratedTitle('"Async" vs "Sync"')).toBe('"Async" vs "Sync"');
+    expect(sanitizeGeneratedTitle('「Async」と「Sync」')).toBe('「Async」と「Sync」');
+
+    // LLM self-gate `NONE`, generic placeholders, symbols only, and secrets are rejected
+    expect(sanitizeGeneratedTitle('NONE')).toBeNull();
+    expect(sanitizeGeneratedTitle('none.')).toBeNull();
     expect(sanitizeGeneratedTitle('New conversation')).toBeNull();
     expect(sanitizeGeneratedTitle('Chat')).toBeNull();
+    expect(sanitizeGeneratedTitle('🔥🔥🔥')).toBeNull();
+    expect(sanitizeGeneratedTitle('Using sk-or-v1-abc123def456ghi789 Key')).toBeNull();
   });
 
-  it('generates and applies auto-title once while respecting concurrent manual rename', async () => {
+  it('generates and applies auto-title once, respects LLM NONE self-gate, redacts secrets, and protects manual renames', async () => {
     const mockStorage = createMemoryStorageMock();
     vi.stubGlobal('localStorage', mockStorage);
 
     const userId = 'user-title-1';
     const sess = createSession(userId, 'deepseek-chan');
     updateSessionMessages(userId, sess.id, [
-      makeMsg('u1', 'user', 'Bantu aku meningkatkan memory swap di Ubuntu'),
+      makeMsg('u1', 'user', 'Bantu aku meningkatkan memory swap di Ubuntu pakai key sk-or-v1-abc123def456ghi789'),
       makeMsg('a1', 'ai', 'Oke, kita cek dulu free -h lalu buat swapfile.'),
     ]);
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
+    const capturedBodies: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => {
+      if (typeof init?.body === 'string') capturedBodies.push(init.body);
+      return new Response(
         JSON.stringify({
           choices: [{ message: { content: '"Meningkatkan Memory Swap Ubuntu"' } }],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )
-    );
+      );
+    });
 
     const generated = await generateSessionTitle({
       messages: getSession(userId, sess.id)!.messages,
@@ -174,10 +198,26 @@ describe('sessionTitleService', () => {
       apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
     });
     expect(generated).toBe('Meningkatkan Memory Swap Ubuntu');
+    expect(capturedBodies[0]).not.toContain('sk-or-v1-abc123def456ghi789');
+    expect(capturedBodies[0]).toContain('[redacted]');
 
     const updated = applyAutoSessionTitle(userId, sess.id, generated!);
     expect(updated?.title).toBe('Meningkatkan Memory Swap Ubuntu');
     expect(updated?.titleSource).toBe('auto');
+
+    // LLM returning NONE for greetings leaves the title untouched
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: 'NONE' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const skipped = await generateSessionTitle({
+      messages: [makeMsg('g1', 'user', 'Halo pagi!'), makeMsg('g2', 'ai', 'Pagi juga!')],
+      persona: { name: 'DeepSeek-chan' },
+      apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
+    });
+    expect(skipped).toBeNull();
 
     // Manual rename always takes priority and blocks subsequent auto-title calls
     const sess2 = createSession(userId, 'deepseek-chan');
