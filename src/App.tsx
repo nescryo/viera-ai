@@ -45,6 +45,7 @@ import {
 
 import { useToasts } from './hooks/useToasts';
 import { useSpeechAudio } from './hooks/useSpeechAudio';
+import { isTtsEnabled, resolveInitialTtsEnabled } from './services/tts/ttsConfigResolver';
 import { useChatSessions } from './hooks/useChatSessions';
 import { useSavedMemories } from './hooks/useSavedMemories';
 import { useMobileViewport } from './hooks/useMobileViewport';
@@ -126,6 +127,7 @@ export function App() {
           apiKey: resolvedApiKey,
           model: resolvedModel,
           ttsProvider: (parsed.ttsProvider === 'voicevox' || parsed.ttsProvider === 'vits') ? 'fish-audio' : (parsed.ttsProvider || 'fish-audio'),
+          ttsEnabled: resolveInitialTtsEnabled(parsed),
           fishAudioApiKey: parsed.fishAudioApiKey || '',
           fishAudioReferenceId: resolvedFishRefId
         };
@@ -142,6 +144,7 @@ export function App() {
       model: initialProvider.defaultModel,
       availableModels: [],
       modelContextLengths: {},
+      ttsEnabled: false,
       ttsProvider: 'fish-audio',
       fishAudioApiKey: '',
       fishAudioReferenceId: '',
@@ -267,6 +270,9 @@ export function App() {
     resetToolSupportCache();
     setApiConfig(newConfig);
     localStorage.setItem('viera_api_config', JSON.stringify(newConfig));
+    if (!isTtsEnabled(newConfig)) {
+      stopSpeaking();
+    }
     addToast('success', 'Configuration Saved', 'AI model and voice synthesis preferences updated successfully.');
   };
 
@@ -866,6 +872,7 @@ export function App() {
         onSpeakMessage={(msg) => speakMessage(msg, currentPersona, apiConfig)}
         onStopSpeaking={stopSpeaking}
         isSpeaking={isSpeaking}
+        ttsEnabled={isTtsEnabled(apiConfig)}
         activeSpeakingId={activeSpeakingId}
         isLoading={isLoading}
         onErrorToast={(title, msg) => addToast('warning', title, msg)}

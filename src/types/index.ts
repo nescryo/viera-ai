@@ -66,6 +66,7 @@ export interface ApiConfig {
   openRouterModel?: string;
 
   // Speech Output Mode
+  ttsEnabled?: boolean;
   ttsMode?: TtsMode;
 
   // Normal (Chat Language) TTS Configuration

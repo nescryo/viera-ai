@@ -67,6 +67,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   // Split TTS States (Normal vs Japanese JP)
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(() => Boolean(apiConfig.ttsEnabled));
   const [ttsMode, setTtsMode] = useState<TtsMode>(apiConfig.ttsMode || 'follow-chat');
 
   // Normal (Chat Language) TTS Configuration
@@ -216,7 +217,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }, 600);
   };
 
+  const handleToggleTtsEnabled = (enabled: boolean) => {
+    setTtsEnabled(enabled);
+    if (!enabled && isTestingAudio) {
+      ttsService.stop();
+      setIsTestingAudio(null);
+    }
+  };
+
   const handleTestVoice = async (tab: 'normal' | 'jp') => {
+    if (!ttsEnabled) return;
     if (isTestingAudio) {
       ttsService.stop();
       setIsTestingAudio(null);
@@ -227,6 +237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     const testConfig: ApiConfig = {
       ...apiConfig,
+      ttsEnabled: true,
       ttsMode,
       normalTtsProvider,
       normalTtsUrl: normalTtsUrl.trim(),
@@ -295,6 +306,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       modelContextLengths,
 
       // Modern Split TTS
+      ttsEnabled,
       ttsMode,
       normalTtsProvider,
       normalTtsUrl: normalTtsUrl.trim(),
@@ -446,61 +458,84 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {activeTab === 'voice' && (
               <section className="settings-section">
-
                 <label className="settings-toggle-row">
                   <span className="settings-toggle-text">
-                    <span className="settings-toggle-title">Speak in Japanese</span>
-                    <span className="field-hint">Chat text stays in your language.</span>
+                    <span className="settings-toggle-title">Enable voice (TTS)</span>
+                    <span className="field-hint">Off by default. Turn on to let the character speak replies aloud.</span>
                   </span>
                   <input
                     type="checkbox"
-                    className="settings-switch"
-                    checked={isJapanese}
-                    onChange={(e) => setTtsMode(e.target.checked ? 'japanese-dub' : 'follow-chat')}
+                    className="settings-switch settings-switch--accent"
+                    checked={ttsEnabled}
+                    onChange={(e) => handleToggleTtsEnabled(e.target.checked)}
                   />
                 </label>
 
-                {isJapanese ? (
-                  <VoiceEngineFields
-                    key="jp"
-                    variant="jp"
-                    provider={jpTtsProvider}
-                    onSelectProvider={(id: TtsJpProvider) => setJpTtsProvider(id)}
-                    apiKey={jpTtsApiKey}
-                    onApiKeyChange={setJpTtsApiKey}
-                    referenceId={jpTtsReferenceId}
-                    onReferenceIdChange={setJpTtsReferenceId}
-                    url={jpTtsUrl}
-                    onUrlChange={setJpTtsUrl}
-                    voice={jpTtsVoice}
-                    onVoiceChange={setJpTtsVoice}
-                    model={jpTtsModel}
-                    fishModel={jpTtsModel}
-                    onModelChange={setJpTtsModel}
-                    isTesting={isTestingAudio === 'jp'}
-                    onTest={() => handleTestVoice('jp')}
-                  />
-                ) : (
-                  <VoiceEngineFields
-                    key="normal"
-                    variant="normal"
-                    provider={normalTtsProvider}
-                    onSelectProvider={handleSelectNormalEngine}
-                    apiKey={normalTtsApiKey}
-                    onApiKeyChange={setNormalTtsApiKey}
-                    referenceId={normalTtsReferenceId}
-                    onReferenceIdChange={setNormalTtsReferenceId}
-                    url={normalTtsUrl}
-                    onUrlChange={setNormalTtsUrl}
-                    voice={normalTtsVoice}
-                    onVoiceChange={setNormalTtsVoice}
-                    model={normalTtsModel}
-                    fishModel={normalFishModel}
-                    onModelChange={setNormalTtsModel}
-                    isTesting={isTestingAudio === 'normal'}
-                    onTest={() => handleTestVoice('normal')}
-                  />
-                )}
+                <div className={`voice-settings-lock ${!ttsEnabled ? 'is-locked' : ''}`}>
+                  <fieldset
+                    className={`voice-settings-group ${!ttsEnabled ? 'is-disabled' : ''}`}
+                    disabled={!ttsEnabled}
+                    inert={!ttsEnabled || undefined}
+                    aria-disabled={!ttsEnabled}
+                  >
+                    <label className="settings-toggle-row">
+                      <span className="settings-toggle-text">
+                        <span className="settings-toggle-title">Speak in Japanese</span>
+                        <span className="field-hint">Chat text stays in your language.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="settings-switch"
+                        checked={isJapanese}
+                        onChange={(e) => setTtsMode(e.target.checked ? 'japanese-dub' : 'follow-chat')}
+                      />
+                    </label>
+
+                    {isJapanese ? (
+                      <VoiceEngineFields
+                        key="jp"
+                        variant="jp"
+                        provider={jpTtsProvider}
+                        onSelectProvider={(id: TtsJpProvider) => setJpTtsProvider(id)}
+                        apiKey={jpTtsApiKey}
+                        onApiKeyChange={setJpTtsApiKey}
+                        referenceId={jpTtsReferenceId}
+                        onReferenceIdChange={setJpTtsReferenceId}
+                        url={jpTtsUrl}
+                        onUrlChange={setJpTtsUrl}
+                        voice={jpTtsVoice}
+                        onVoiceChange={setJpTtsVoice}
+                        model={jpTtsModel}
+                        fishModel={jpTtsModel}
+                        onModelChange={setJpTtsModel}
+                        isTesting={isTestingAudio === 'jp'}
+                        onTest={() => handleTestVoice('jp')}
+                        disabled={!ttsEnabled}
+                      />
+                    ) : (
+                      <VoiceEngineFields
+                        key="normal"
+                        variant="normal"
+                        provider={normalTtsProvider}
+                        onSelectProvider={handleSelectNormalEngine}
+                        apiKey={normalTtsApiKey}
+                        onApiKeyChange={setNormalTtsApiKey}
+                        referenceId={normalTtsReferenceId}
+                        onReferenceIdChange={setNormalTtsReferenceId}
+                        url={normalTtsUrl}
+                        onUrlChange={setNormalTtsUrl}
+                        voice={normalTtsVoice}
+                        onVoiceChange={setNormalTtsVoice}
+                        model={normalTtsModel}
+                        fishModel={normalFishModel}
+                        onModelChange={setNormalTtsModel}
+                        isTesting={isTestingAudio === 'normal'}
+                        onTest={() => handleTestVoice('normal')}
+                        disabled={!ttsEnabled}
+                      />
+                    )}
+                  </fieldset>
+                </div>
               </section>
               )}
             </div>

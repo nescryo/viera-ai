@@ -1688,4 +1688,20 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(cumulative.toolCalls[0].function.name).toBe(RECALL_PAST_CHAT_TOOL_NAME);
     expect(JSON.parse(cumulative.toolCalls[0].function.arguments)).toEqual({ sessionIds: ['s3'] });
   });
+
+  it('omits japanese-dub prompt instructions when ttsEnabled is false', () => {
+    const disabledPrompt = buildChatSystemPrompt(
+      basePersona,
+      { ttsEnabled: false, ttsMode: 'japanese-dub' },
+      sampleUser
+    );
+    const enabledPrompt = buildChatSystemPrompt(
+      basePersona,
+      { ttsEnabled: true, ttsMode: 'japanese-dub' },
+      sampleUser
+    );
+
+    expect(disabledPrompt).not.toContain('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:');
+    expect(enabledPrompt).toContain('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:');
+  });
 });

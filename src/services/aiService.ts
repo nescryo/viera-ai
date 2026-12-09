@@ -26,7 +26,7 @@ import type { SavedMemoryItem } from './memory/memoryTypes';
 import type { ChatToolDefinition } from './memory/chatHistoryRecall';
 
 export type ChatPromptApiConfig = Pick<ApiConfig, 'ttsMode'> &
-  Partial<Pick<ApiConfig, 'baseUrl' | 'model' | 'provider' | 'modelContextLengths'>>;
+  Partial<Pick<ApiConfig, 'ttsEnabled' | 'baseUrl' | 'model' | 'provider' | 'modelContextLengths'>>;
 
 export interface StreamUsageInfo {
   promptTokens?: number;
@@ -562,7 +562,7 @@ Guidelines:
 - Spoken dialogue must be written cleanly outside <narrative> tags.
 - Narrative tags are completely optional; never force them during direct answers, technical explanations, or casual dialogue.`;
 
-  if (apiConfig.ttsMode === 'japanese-dub') {
+  if (apiConfig.ttsEnabled !== false && apiConfig.ttsMode === 'japanese-dub') {
     const userAddressJa = userName ? `${userName}さん` : '';
     const userAddressEn = userName || '';
 

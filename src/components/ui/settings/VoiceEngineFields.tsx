@@ -43,6 +43,7 @@ interface VoiceEngineFieldsProps {
   onModelChange: (value: string) => void;
   isTesting: boolean;
   onTest: () => void;
+  disabled?: boolean;
 }
 
 /**
@@ -65,11 +66,13 @@ export const VoiceEngineFields: React.FC<VoiceEngineFieldsProps> = ({
   fishModel,
   onModelChange,
   isTesting,
-  onTest
+  onTest,
+  disabled = false
 }) => {
   const idPrefix = useId();
   const fieldId = (name: string) => `${idPrefix}-${name}`;
   const usesGateway = provider === 'universal' || provider === 'custom';
+  const isLocalUrl = url.includes('localhost') || url.includes('127.0.0.1');
 
   return (
     <div className={`settings-panel voice-panel voice-panel--${variant} fade-in`}>
@@ -78,6 +81,7 @@ export const VoiceEngineFields: React.FC<VoiceEngineFieldsProps> = ({
         options={ENGINE_OPTIONS[variant]}
         value={provider}
         onChange={onSelectProvider}
+        disabled={disabled}
       />
 
       {provider === 'fish-audio' && (
@@ -92,6 +96,11 @@ export const VoiceEngineFields: React.FC<VoiceEngineFieldsProps> = ({
               placeholder="Paste your Fish Audio key"
               className="form-input"
             />
+            {!disabled && !apiKey.trim() && (
+              <p className="field-hint">
+                No API key set — will fall back to your browser&apos;s built-in voice until you add one.
+              </p>
+            )}
           </div>
 
           <div className="form-group">
@@ -152,6 +161,11 @@ export const VoiceEngineFields: React.FC<VoiceEngineFieldsProps> = ({
               placeholder="Paste your key"
               className="form-input"
             />
+            {!disabled && provider === 'universal' && !apiKey.trim() && !isLocalUrl && (
+              <p className="field-hint">
+                No API key set — will fall back to your browser&apos;s built-in voice until you add one.
+              </p>
+            )}
           </div>
 
           <div className="form-group">
@@ -188,6 +202,7 @@ export const VoiceEngineFields: React.FC<VoiceEngineFieldsProps> = ({
           type="button"
           className={`tts-test-btn ${isTesting ? 'testing' : ''}`}
           onClick={onTest}
+          disabled={disabled}
         >
           {isTesting ? <Square size={14} /> : <Play size={14} />}
           <span>{isTesting ? 'Stop' : 'Play sample'}</span>

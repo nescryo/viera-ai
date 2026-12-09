@@ -15,6 +15,7 @@ interface ChatOverlayProps {
   onSpeakMessage: (msg: ChatMessage) => void;
   onStopSpeaking: () => void;
   isSpeaking: boolean;
+  ttsEnabled: boolean;
   activeSpeakingId: string | null;
   isLoading: boolean;
   onErrorToast?: (title: string, message: string) => void;
@@ -55,6 +56,7 @@ const renderFormattedText = (text: string) => {
 const ChatMessageItem: React.FC<{
   msg: ChatMessage;
   isSpeaking: boolean;
+  ttsEnabled: boolean;
   activeSpeakingId: string | null;
   copiedId: string | null;
   onSpeakMessage: (msg: ChatMessage) => void;
@@ -64,6 +66,7 @@ const ChatMessageItem: React.FC<{
 }> = React.memo(({
   msg,
   isSpeaking,
+  ttsEnabled,
   activeSpeakingId,
   copiedId,
   onSpeakMessage,
@@ -84,14 +87,16 @@ const ChatMessageItem: React.FC<{
         <span className="chat-time">{msg.timestamp}</span>
         {isAI && (
           <div className="chat-actions">
-            <button 
-              className={`chat-action-btn ${isCurrentlySpeaking ? 'speaking-active' : ''}`}
-              onClick={() => isCurrentlySpeaking ? onStopSpeaking() : onSpeakMessage(msg)}
-              title={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
-              aria-label={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
-            >
-              {isCurrentlySpeaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
-            </button>
+            {ttsEnabled && (
+              <button 
+                className={`chat-action-btn ${isCurrentlySpeaking ? 'speaking-active' : ''}`}
+                onClick={() => isCurrentlySpeaking ? onStopSpeaking() : onSpeakMessage(msg)}
+                title={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
+                aria-label={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
+              >
+                {isCurrentlySpeaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              </button>
+            )}
 
             <button 
               className="chat-action-btn" 
@@ -125,6 +130,7 @@ export const ChatOverlay: React.FC<ChatOverlayProps> = React.memo(({
   onSpeakMessage,
   onStopSpeaking,
   isSpeaking,
+  ttsEnabled,
   activeSpeakingId,
   isLoading,
   onErrorToast
@@ -238,6 +244,7 @@ export const ChatOverlay: React.FC<ChatOverlayProps> = React.memo(({
               key={msg.id}
               msg={msg}
               isSpeaking={isSpeaking}
+              ttsEnabled={ttsEnabled}
               activeSpeakingId={activeSpeakingId}
               copiedId={copiedId}
               onSpeakMessage={onSpeakMessage}

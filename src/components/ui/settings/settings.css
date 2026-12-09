@@ -212,6 +212,10 @@
   background: var(--settings-jp-accent);
 }
 
+.settings-switch--accent:checked {
+  background: var(--accent);
+}
+
 .settings-switch:checked::after {
   transform: translateX(18px);
 }
@@ -234,6 +238,28 @@
 
 .voice-panel .field-link--accent {
   color: var(--voice-accent);
+}
+
+.voice-settings-lock.is-locked {
+  cursor: not-allowed;
+}
+
+.voice-settings-group {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.voice-settings-group.is-disabled {
+  opacity: 0.42;
+  filter: grayscale(0.35);
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Play sample */

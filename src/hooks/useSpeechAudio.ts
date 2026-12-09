@@ -1,12 +1,20 @@
 import { useState, useCallback, useEffect } from 'react';
 import type { ChatMessage, Persona, ApiConfig } from '../types';
 import { ttsService } from '../services/ttsService';
+import { isTtsEnabled } from '../services/tts/ttsConfigResolver';
 
 export function useSpeechAudio() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
 
   const speakMessage = useCallback((msg: ChatMessage, persona: Persona, apiConfig: ApiConfig) => {
+    if (!isTtsEnabled(apiConfig)) {
+      ttsService.stop();
+      setIsSpeaking(false);
+      setActiveSpeakingId(null);
+      return;
+    }
+
     setActiveSpeakingId(msg.id);
     setIsSpeaking(true);
 

@@ -3,7 +3,7 @@ import { TtsChunker, sanitizeTextForSpeech } from './tts/ttsChunker';
 import { PlaybackQueue } from './tts/playbackQueue';
 import type { VisemeWeights } from './tts/lipsyncAnalyzer';
 import { synthesizeUniversalAudio, speakWebSpeechFallback } from './tts/universalTtsEngine';
-import { resolveTtsSettings } from './tts/ttsConfigResolver';
+import { resolveTtsSettings, isTtsEnabled } from './tts/ttsConfigResolver';
 import type { TtsChunk, TtsStreamSession, TTSBoundaryEvent } from './tts/ttsTypes';
 
 export type { TTSBoundaryEvent } from './tts/ttsTypes';
@@ -74,6 +74,11 @@ class TTSService {
     apiConfig?: ApiConfig
   ): Promise<void> {
     this.stop();
+
+    if (!isTtsEnabled(apiConfig)) {
+      if (onEnd) onEnd();
+      return;
+    }
 
     const targetText = this.prepareTextForSpeech(text);
     if (!targetText) {

@@ -14,6 +14,36 @@ export interface ResolvedTtsSettings {
 }
 
 /**
+ * Returns true only when TTS voice output is explicitly enabled.
+ */
+export function isTtsEnabled(apiConfig?: Partial<ApiConfig>): boolean {
+  return apiConfig?.ttsEnabled === true;
+}
+
+/**
+ * Resolves initial `ttsEnabled` when hydrating saved settings.
+ * Defaults to `false` for fresh configs and legacy configs without dedicated TTS setup,
+ * while preserving `true` for legacy users who explicitly configured TTS keys, URLs, or Edge.
+ */
+export function resolveInitialTtsEnabled(config?: Partial<ApiConfig>): boolean {
+  if (typeof config?.ttsEnabled === 'boolean') {
+    return config.ttsEnabled;
+  }
+  return Boolean(
+    config?.normalTtsApiKey?.trim() ||
+    config?.jpTtsApiKey?.trim() ||
+    config?.fishAudioApiKey?.trim() ||
+    config?.customTtsApiKey?.trim() ||
+    config?.normalTtsUrl?.trim() ||
+    config?.jpTtsUrl?.trim() ||
+    config?.customTtsUrl?.trim() ||
+    config?.normalTtsProvider === 'edge' ||
+    config?.jpTtsProvider === 'edge' ||
+    config?.ttsProvider === 'edge'
+  );
+}
+
+/**
  * Resolves active TTS configuration based on language detection,
  * speech mode (follow-chat vs japanese-dub), and configured provider credentials.
  * Seamlessly supports modern split TTS options while maintaining 100% backward compatibility

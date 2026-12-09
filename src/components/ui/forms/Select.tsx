@@ -19,6 +19,7 @@ interface SelectProps<T extends string> {
   options: SelectOption<T>[];
   value: T;
   onChange: (id: T) => void;
+  disabled?: boolean;
 }
 
 /**
@@ -26,17 +27,18 @@ interface SelectProps<T extends string> {
  * Keyboard: Enter/Space on the trigger opens the list, Tab moves through
  * options, Enter/Space picks one, Escape closes.
  */
-export const Select = <T extends string>({ label, options, value, onChange }: SelectProps<T>) => {
+export const Select = <T extends string>({ label, options, value, onChange, disabled = false }: SelectProps<T>) => {
   const [isOpen, setIsOpen] = useState(false);
   const [opensUp, setOpensUp] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const labelId = useId();
   const selected = options.find((o) => o.id === value) ?? options[0];
+  const showMenu = isOpen && !disabled;
 
   // Close on outside click or Escape. Escape stops here so it does not also
   // close the modal that contains the dropdown.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!showMenu) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setIsOpen(false);
     };
@@ -52,10 +54,11 @@ export const Select = <T extends string>({ label, options, value, onChange }: Se
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape, true);
     };
-  }, [isOpen]);
+  }, [showMenu]);
 
   // Open upward when there is not enough room below inside the modal/viewport
   const toggle = () => {
+    if (disabled) return;
     if (!isOpen && rootRef.current) {
       const rect = rootRef.current.getBoundingClientRect();
       const bound = rootRef.current.closest('.modal-container')?.getBoundingClientRect().bottom ?? window.innerHeight;
@@ -79,15 +82,16 @@ export const Select = <T extends string>({ label, options, value, onChange }: Se
           type="button"
           className="form-input select-trigger"
           onClick={toggle}
+          disabled={disabled}
           aria-haspopup="listbox"
-          aria-expanded={isOpen}
+          aria-expanded={showMenu}
           aria-labelledby={labelId}
         >
           <span>{selected?.label}</span>
-          <ChevronDown size={16} className={`select-arrow ${isOpen ? 'is-open' : ''}`} />
+          <ChevronDown size={16} className={`select-arrow ${showMenu ? 'is-open' : ''}`} />
         </button>
 
-        {isOpen && (
+        {showMenu && (
           <ul className={`select-menu ${opensUp ? 'select-menu--up' : ''}`} role="listbox" aria-labelledby={labelId}>
             {options.map((option) => {
               const isSelected = option.id === value;
