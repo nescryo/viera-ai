@@ -93,21 +93,10 @@ export function isModelToolCallingDisabled(baseUrl: string, model: string): bool
   return toolSupportCache.get(getToolSupportCacheKey(baseUrl, model)) === false;
 }
 
-function isToolUnsupportedError(status: number, errText: string): boolean {
-  if (status !== 400 && status !== 422 && status !== 501) return false;
-  const lower = errText.toLowerCase();
-  if (
-    /(?:api[\s_-]?key|unauthorized|authentication|credit|quota|balance|rate[\s_-]?limit|context[\s_-]?length|maximum\s+context|token\s+limit|model\s+not\s+found|does\s+not\s+exist)/.test(
-      lower
-    )
-  ) {
-    return false;
-  }
-  return (
-    /(?:tool|function|unsupported|not\s+support|unrecognized|invalid_request|schema|role|bad\s+request)/.test(
-      lower
-    ) || status === 501
-  );
+const TOOL_REJECTION_CANDIDATE_STATUSES = new Set([400, 404, 422, 501]);
+
+function isToolRejectionCandidateStatus(status: number): boolean {
+  return TOOL_REJECTION_CANDIDATE_STATUSES.has(status);
 }
 
 /**
@@ -678,7 +667,10 @@ export async function sendStreamingChatMessage(
     }
   };
 
-  const runPlainStreaming = async (recalledBlock?: string) => {
+  const runPlainStreaming = async (
+    recalledBlock?: string,
+    onHttpSuccess?: () => void
+  ) => {
     const { systemMessage, formattedHistory, budget, estimatedPromptTokens } =
       buildRequestContext(recalledBlock, undefined);
 
@@ -692,6 +684,8 @@ export async function sendStreamingChatMessage(
     if (!res.ok) {
       throw new Error(`LLM Gateway Error: ${res.errText}`);
     }
+
+    onHttpSuccess?.();
 
     let observedPromptTokens: number | undefined;
     const streamResult = await readSSEChatCompletionStream(res.response, onToken, (usage) => {
@@ -727,8 +721,7 @@ export async function sendStreamingChatMessage(
       });
 
       if (!round1.ok) {
-        if (isToolUnsupportedError(round1.status, round1.errText)) {
-          toolSupportCache.set(toolCacheKey, false);
+        if (isToolRejectionCandidateStatus(round1.status)) {
           let fallbackBlock = '';
           if (recallOptions.resolveFallbackBlock) {
             try {
@@ -738,7 +731,9 @@ export async function sendStreamingChatMessage(
             }
           }
           if (externalSignal?.aborted) return;
-          await runPlainStreaming(fallbackBlock || undefined);
+          await runPlainStreaming(fallbackBlock || undefined, () => {
+            toolSupportCache.set(toolCacheKey, false);
+          });
           return;
         }
         throw new Error(`LLM Gateway Error: ${round1.errText}`);
@@ -811,9 +806,11 @@ export async function sendStreamingChatMessage(
       });
 
       if (!round2.ok) {
-        if (isToolUnsupportedError(round2.status, round2.errText)) {
-          toolSupportCache.set(toolCacheKey, false);
-          await runPlainStreaming(formattedBlocks.join('\n\n') || undefined);
+        if (isToolRejectionCandidateStatus(round2.status)) {
+          if (externalSignal?.aborted) return;
+          await runPlainStreaming(formattedBlocks.join('\n\n') || undefined, () => {
+            toolSupportCache.set(toolCacheKey, false);
+          });
           return;
         }
         throw new Error(`LLM Gateway Error: ${round2.errText}`);

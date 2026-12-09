@@ -813,39 +813,402 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(executeTool).not.toHaveBeenCalled();
   });
 
-  it('automatically falls back to selector recall and caches unsupported tool endpoints on HTTP 400', async () => {
+  it.each([400, 404, 422, 501])(
+    'empirically retries plain streaming and caches unsupported tool endpoints on HTTP %i when plain retry succeeds',
+    async (status) => {
+      const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+      const indexBlock =
+        '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
+      const fallbackBlock =
+        '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Meningkatkan Memory Swap Ubuntu"\nDeepSeek-chan: 12 GB swapfile.';
+
+      const localConfig: ApiConfig = {
+        provider: 'ollama',
+        baseUrl: 'http://localhost:11434/v1',
+        apiKey: '',
+        model: `tiny-no-tools-${status}`,
+        ttsMode: 'follow-chat',
+      };
+
+      const capturedBodies: Array<Record<string, unknown>> = [];
+      let disabledDuringFallback: boolean | undefined;
+      let disabledBeforePlainRetryOk: boolean | undefined;
+      const resolveFallbackBlock = vi.fn().mockImplementation(async () => {
+        disabledDuringFallback = isModelToolCallingDisabled(localConfig.baseUrl, localConfig.model);
+        return fallbackBlock;
+      });
+      const completed: string[] = [];
+
+      let fetchCount = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (init?.body && typeof init.body === 'string') {
+          capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          return new Response(
+            JSON.stringify({ error: { message: 'Opaque provider rejection' } }),
+            { status, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (fetchCount === 2) {
+          disabledBeforePlainRetryOk = isModelToolCallingDisabled(
+            localConfig.baseUrl,
+            localConfig.model
+          );
+        }
+        return makeMockSSEResponse('[happy] Swap kemarin 12 GB ya!');
+      });
+
+      await sendStreamingChatMessage(
+        [
+          {
+            id: 'u1',
+            sender: 'user',
+            characterId: 'deepseek-chan',
+            text: 'Swap kemarin berapa GB?',
+            timestamp: '09:00',
+          },
+        ],
+        basePersona,
+        localConfig,
+        () => {},
+        (fullText) => completed.push(fullText),
+        (err) => {
+          throw err;
+        },
+        sampleUser,
+        undefined,
+        'relaxed',
+        0,
+        undefined,
+        { now },
+        undefined,
+        {
+          pastConversationRecall: {
+            indexPromptBlock: indexBlock,
+            tool: buildRecallPastChatTool(),
+            executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+            resolveFallbackBlock,
+          },
+        }
+      );
+
+      expect(disabledDuringFallback).toBe(false);
+      expect(disabledBeforePlainRetryOk).toBe(false);
+      expect(isModelToolCallingDisabled(localConfig.baseUrl, localConfig.model)).toBe(true);
+      expect(resolveFallbackBlock).toHaveBeenCalledTimes(1);
+      expect(capturedBodies).toHaveLength(2);
+      expect(capturedBodies[0].tools).toBeDefined();
+      expect(capturedBodies[1].tools).toBeUndefined();
+      expect((capturedBodies[1].messages as Array<{ content: string }>)[0].content).toContain(
+        fallbackBlock
+      );
+      expect(completed).toEqual(['[happy] Swap kemarin 12 GB ya!']);
+
+      // Second turn on the same model goes directly to fallback without retrying `tools`
+      capturedBodies.length = 0;
+      await sendStreamingChatMessage(
+        [
+          {
+            id: 'u2',
+            sender: 'user',
+            characterId: 'deepseek-chan',
+            text: 'Lanjut ya',
+            timestamp: '09:02',
+          },
+        ],
+        basePersona,
+        localConfig,
+        () => {},
+        () => {},
+        (err) => {
+          throw err;
+        },
+        sampleUser,
+        undefined,
+        'relaxed',
+        0,
+        undefined,
+        { now },
+        undefined,
+        {
+          pastConversationRecall: {
+            indexPromptBlock: indexBlock,
+            tool: buildRecallPastChatTool(),
+            executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+            resolveFallbackBlock,
+          },
+        }
+      );
+
+      expect(capturedBodies).toHaveLength(1);
+      expect(capturedBodies[0].tools).toBeUndefined();
+      expect(resolveFallbackBlock).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it.each([
+    {
+      label: 'non-JSON HTTP 400 Bad Request',
+      status: 400,
+      body: 'Bad Request',
+      statusText: 'Bad Request',
+      contentType: 'text/plain',
+      expectedError: 'HTTP status 400 (Bad Request)',
+    },
+    {
+      label: 'unrelated JSON HTTP 400 error',
+      status: 400,
+      body: JSON.stringify({ error: { message: 'Maximum context length exceeded' } }),
+      statusText: 'Bad Request',
+      contentType: 'application/json',
+      expectedError: 'Maximum context length exceeded',
+    },
+    {
+      label: 'HTTP 404 model not found',
+      status: 404,
+      body: JSON.stringify({ error: { message: 'Model missing-model not found' } }),
+      statusText: 'Not Found',
+      contentType: 'application/json',
+      expectedError: 'Model missing-model not found',
+    },
+  ])(
+    'does not poison toolSupportCache when plain retry also fails ($label)',
+    async ({ status, body, statusText, contentType, expectedError }) => {
+      const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+      const indexBlock =
+        '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
+      const apiConfig: ApiConfig = {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'test-key',
+        model: 'missing-model',
+        ttsMode: 'follow-chat',
+      };
+
+      const capturedBodies: Array<Record<string, unknown>> = [];
+      const onComplete = vi.fn();
+      const onError = vi.fn();
+      const resolveFallbackBlock = vi.fn().mockResolvedValue('');
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (init?.body && typeof init.body === 'string') {
+          capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        return new Response(body, {
+          status,
+          statusText,
+          headers: { 'Content-Type': contentType },
+        });
+      });
+
+      await sendStreamingChatMessage(
+        [
+          {
+            id: 'u1',
+            sender: 'user',
+            characterId: 'deepseek-chan',
+            text: 'Halo!',
+            timestamp: '09:00',
+          },
+        ],
+        basePersona,
+        apiConfig,
+        () => {},
+        onComplete,
+        onError,
+        sampleUser,
+        undefined,
+        'relaxed',
+        0,
+        undefined,
+        { now },
+        undefined,
+        {
+          pastConversationRecall: {
+            indexPromptBlock: indexBlock,
+            tool: buildRecallPastChatTool(),
+            executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+            resolveFallbackBlock,
+          },
+        }
+      );
+
+      expect(capturedBodies).toHaveLength(2);
+      expect(capturedBodies[0].tools).toBeDefined();
+      expect(capturedBodies[1].tools).toBeUndefined();
+      expect(isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model)).toBe(false);
+      expect(onComplete).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
+      expect((onError.mock.calls[0][0] as Error).message).toContain(expectedError);
+
+      // Next turn must still attempt tool calling because cache was not poisoned
+      capturedBodies.length = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => {
+        if (init?.body && typeof init.body === 'string') {
+          capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        return makeMockSSEResponse('[happy] Recovered!');
+      });
+
+      await sendStreamingChatMessage(
+        [
+          {
+            id: 'u2',
+            sender: 'user',
+            characterId: 'deepseek-chan',
+            text: 'Coba lagi!',
+            timestamp: '09:01',
+          },
+        ],
+        basePersona,
+        apiConfig,
+        () => {},
+        onComplete,
+        onError,
+        sampleUser,
+        undefined,
+        'relaxed',
+        0,
+        undefined,
+        { now },
+        undefined,
+        {
+          pastConversationRecall: {
+            indexPromptBlock: indexBlock,
+            tool: buildRecallPastChatTool(),
+            executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+            resolveFallbackBlock,
+          },
+        }
+      );
+
+      expect(capturedBodies).toHaveLength(1);
+      expect(capturedBodies[0].tools).toBeDefined();
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([401, 403, 429, 500, 503])(
+    'fails immediately on HTTP %i in round 1 without retrying plain streaming or modifying toolSupportCache',
+    async (status) => {
+      const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+      const indexBlock =
+        '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
+      const apiConfig: ApiConfig = {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'bad-key',
+        model: 'deepseek-chat',
+        ttsMode: 'follow-chat',
+      };
+
+      const capturedBodies: Array<Record<string, unknown>> = [];
+      const resolveFallbackBlock = vi.fn().mockResolvedValue('should-not-be-called');
+      const onComplete = vi.fn();
+      const onError = vi.fn();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        if (init?.body && typeof init.body === 'string') {
+          capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        return new Response(
+          JSON.stringify({ error: { message: `Gateway error ${status}` } }),
+          { status, headers: { 'Content-Type': 'application/json' } }
+        );
+      });
+
+      await sendStreamingChatMessage(
+        [
+          {
+            id: 'u1',
+            sender: 'user',
+            characterId: 'deepseek-chan',
+            text: 'Halo!',
+            timestamp: '09:00',
+          },
+        ],
+        basePersona,
+        apiConfig,
+        () => {},
+        onComplete,
+        onError,
+        sampleUser,
+        undefined,
+        'relaxed',
+        0,
+        undefined,
+        { now },
+        undefined,
+        {
+          pastConversationRecall: {
+            indexPromptBlock: indexBlock,
+            tool: buildRecallPastChatTool(),
+            executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+            resolveFallbackBlock,
+          },
+        }
+      );
+
+      expect(capturedBodies).toHaveLength(1);
+      expect(capturedBodies[0].tools).toBeDefined();
+      expect(resolveFallbackBlock).not.toHaveBeenCalled();
+      expect(isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model)).toBe(false);
+      expect(onComplete).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
+      expect((onError.mock.calls[0][0] as Error).message).toContain(`Gateway error ${status}`);
+    }
+  );
+
+  it('retries plain streaming with formattedBlocks when round 2 rejects role: tool and caches disabled only on retry success', async () => {
     const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
     const indexBlock =
       '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
-    const fallbackBlock =
-      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Meningkatkan Memory Swap Ubuntu"\nDeepSeek-chan: 12 GB swapfile.';
+    const recalledSnippet =
+      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Meningkatkan Memory Swap Ubuntu"\nDeepSeek-chan: Pakai fallocate -l 12G /swapfile.';
+
+    const apiConfig: ApiConfig = {
+      provider: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'partial-tool-model',
+      ttsMode: 'follow-chat',
+    };
 
     const capturedBodies: Array<Record<string, unknown>> = [];
-    const resolveFallbackBlock = vi.fn().mockResolvedValue(fallbackBlock);
+    const executeTool = vi.fn().mockReturnValue({
+      toolResultContent: recalledSnippet,
+      formattedBlock: recalledSnippet,
+    });
     const completed: string[] = [];
+    const onError = vi.fn();
+    let disabledBeforeRetryOk: boolean | undefined;
 
-    let fetchCount = 0;
+    let callCount = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       if (init?.body && typeof init.body === 'string') {
         capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
       }
-      fetchCount += 1;
-      if (fetchCount === 1) {
+      callCount += 1;
+      if (callCount === 1) {
+        return makeMockToolCallSSEResponse('call_swap_r2', RECALL_PAST_CHAT_TOOL_NAME, [
+          '{"sessionIds":["s1"]}',
+        ]);
+      }
+      if (callCount === 2) {
         return new Response(
-          JSON.stringify({ error: { message: 'This model does not support tools.' } }),
+          JSON.stringify({ error: { message: 'Unsupported message role' } }),
           { status: 400, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      return makeMockSSEResponse('[happy] Swap kemarin 12 GB ya!');
+      disabledBeforeRetryOk = isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model);
+      return makeMockSSEResponse('[happy] Kemarin kita set swap 12 GB pakai fallocate!');
     });
-
-    const localConfig: ApiConfig = {
-      provider: 'ollama',
-      baseUrl: 'http://localhost:11434/v1',
-      apiKey: '',
-      model: 'tiny-no-tools',
-      ttsMode: 'follow-chat',
-    };
 
     await sendStreamingChatMessage(
       [
@@ -853,17 +1216,15 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
           id: 'u1',
           sender: 'user',
           characterId: 'deepseek-chan',
-          text: 'Swap kemarin berapa GB?',
+          text: 'Swap kemarin berapa GB ya?',
           timestamp: '09:00',
         },
       ],
       basePersona,
-      localConfig,
+      apiConfig,
       () => {},
       (fullText) => completed.push(fullText),
-      (err) => {
-        throw err;
-      },
+      onError,
       sampleUser,
       undefined,
       'relaxed',
@@ -875,39 +1236,78 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
         pastConversationRecall: {
           indexPromptBlock: indexBlock,
           tool: buildRecallPastChatTool(),
-          executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
-          resolveFallbackBlock,
+          executeTool,
         },
       }
     );
 
-    expect(isModelToolCallingDisabled('http://localhost:11434/v1', 'tiny-no-tools')).toBe(true);
-    expect(resolveFallbackBlock).toHaveBeenCalledTimes(1);
-    expect(capturedBodies).toHaveLength(2);
+    expect(disabledBeforeRetryOk).toBe(false);
+    expect(isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model)).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+    expect(capturedBodies).toHaveLength(3);
     expect(capturedBodies[0].tools).toBeDefined();
-    expect(capturedBodies[1].tools).toBeUndefined();
-    expect((capturedBodies[1].messages as Array<{ content: string }>)[0].content).toContain(fallbackBlock);
-    expect(completed).toEqual(['[happy] Swap kemarin 12 GB ya!']);
+    expect(
+      (capturedBodies[1].messages as Array<{ role: string }>).some((m) => m.role === 'tool')
+    ).toBe(true);
+    expect(capturedBodies[2].tools).toBeUndefined();
+    const retryMessages = capturedBodies[2].messages as Array<{ role: string; content: string }>;
+    expect(retryMessages.some((m) => m.role === 'tool')).toBe(false);
+    expect(retryMessages[0].content).toContain(recalledSnippet);
+    expect(completed).toEqual(['[happy] Kemarin kita set swap 12 GB pakai fallocate!']);
+  });
 
-    // Second turn on the same model goes directly to fallback without retrying `tools`
-    capturedBodies.length = 0;
+  it('does not poison toolSupportCache when round 2 and its plain retry both fail', async () => {
+    const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+    const indexBlock =
+      '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
+    const recalledSnippet =
+      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Meningkatkan Memory Swap Ubuntu"\nDeepSeek-chan: Pakai fallocate -l 12G /swapfile.';
+
+    const apiConfig: ApiConfig = {
+      provider: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'transient-r2-failure',
+      ttsMode: 'follow-chat',
+    };
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const onComplete = vi.fn();
+    const onError = vi.fn();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    let callCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        return makeMockToolCallSSEResponse('call_swap_r2_fail', RECALL_PAST_CHAT_TOOL_NAME, [
+          '{"sessionIds":["s1"]}',
+        ]);
+      }
+      return new Response(
+        JSON.stringify({ error: { message: 'Unprocessable request payload' } }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
     await sendStreamingChatMessage(
       [
         {
-          id: 'u2',
+          id: 'u1',
           sender: 'user',
           characterId: 'deepseek-chan',
-          text: 'Lanjut ya',
-          timestamp: '09:02',
+          text: 'Swap kemarin berapa GB ya?',
+          timestamp: '09:00',
         },
       ],
       basePersona,
-      localConfig,
+      apiConfig,
       () => {},
-      () => {},
-      (err) => {
-        throw err;
-      },
+      onComplete,
+      onError,
       sampleUser,
       undefined,
       'relaxed',
@@ -919,14 +1319,19 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
         pastConversationRecall: {
           indexPromptBlock: indexBlock,
           tool: buildRecallPastChatTool(),
-          executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
-          resolveFallbackBlock,
+          executeTool: () => ({
+            toolResultContent: recalledSnippet,
+            formattedBlock: recalledSnippet,
+          }),
         },
       }
     );
 
-    expect(capturedBodies).toHaveLength(1);
-    expect(capturedBodies[0].tools).toBeUndefined();
-    expect(resolveFallbackBlock).toHaveBeenCalledTimes(2);
+    expect(capturedBodies).toHaveLength(3);
+    expect(isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model)).toBe(false);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect((onError.mock.calls[0][0] as Error).message).toContain('Unprocessable request payload');
   });
 });
