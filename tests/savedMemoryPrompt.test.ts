@@ -4,8 +4,14 @@ import type { SavedMemoryItem } from '../src/services/memory/memoryTypes';
 import {
   buildChatSystemPrompt,
   generateEpisodicMemory,
+  isModelToolCallingDisabled,
+  resetToolSupportCache,
   sendStreamingChatMessage,
 } from '../src/services/aiService';
+import {
+  buildRecallPastChatTool,
+  RECALL_PAST_CHAT_TOOL_NAME,
+} from '../src/services/memory/chatHistoryRecall';
 import { extractSavedMemoryOperations } from '../src/services/memory/memoryExtractor';
 import {
   DEFAULT_CLOUD_CONTEXT_BUDGET,
@@ -80,8 +86,39 @@ function makeMockSSEResponse(text: string): Response {
   });
 }
 
+function makeMockToolCallSSEResponse(
+  id: string,
+  name: string,
+  argChunks: string[]
+): Response {
+  const encoder = new TextEncoder();
+  const lines = [
+    `data: ${JSON.stringify({
+      choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: '' } }] } }],
+    })}\n\n`,
+    ...argChunks.map(
+      (chunk) =>
+        `data: ${JSON.stringify({
+          choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: chunk } }] } }],
+        })}\n\n`
+    ),
+    'data: [DONE]\n\n',
+  ];
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(lines.join('')));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
 beforeEach(() => {
   resetCalibrationCache();
+  resetToolSupportCache();
 });
 
 afterEach(() => {
@@ -629,5 +666,267 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
 
     expect(capturedBodies).toHaveLength(1);
     expect(capturedBodies[0].messages[0].content).toContain(recalledBlock);
+  });
+
+  it('handles single-hop streaming tool recall (recall_past_chat) and skips extra calls on normal turns', async () => {
+    const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+    const indexBlock =
+      '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
+    const recalledSnippet =
+      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Meningkatkan Memory Swap Ubuntu" (yesterday, 2026-12-08)\nDeepSeek-chan: Pakai fallocate -l 12G /swapfile.';
+
+    // 1. Index block suppresses "First conversation" and sits at dynamic tail
+    const promptWithIndex = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'follow-chat' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null },
+      undefined,
+      indexBlock
+    );
+    expect(promptWithIndex).toContain(indexBlock);
+    expect(promptWithIndex).not.toContain('First conversation with this user.');
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const executeTool = vi.fn().mockReturnValue({
+      toolResultContent: recalledSnippet,
+      formattedBlock: recalledSnippet,
+    });
+    const completedReplies: string[] = [];
+
+    // 2. Recall turn: Round 1 emits chunked tool_calls -> local execute -> Round 2 streams reply (without tools)
+    let callCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        return makeMockToolCallSSEResponse('call_swap_1', RECALL_PAST_CHAT_TOOL_NAME, [
+          '{"session',
+          'Ids":["s1"]}',
+        ]);
+      }
+      return makeMockSSEResponse('[happy] Kemarin kita set swap 12 GB pakai fallocate!');
+    });
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Cara yang kamu kasih kemarin buat laptop lemot nggak mempan nih, berapa GB ya?',
+          timestamp: '09:00',
+        },
+      ],
+      basePersona,
+      {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'test-key',
+        model: 'deepseek-chat',
+        ttsMode: 'follow-chat',
+      },
+      () => {},
+      (fullText) => completedReplies.push(fullText),
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool,
+        },
+      }
+    );
+
+    expect(capturedBodies).toHaveLength(2);
+    expect(capturedBodies[0].tools).toBeDefined();
+    expect(executeTool).toHaveBeenCalledWith('{"sessionIds":["s1"]}');
+    expect(capturedBodies[1].tools).toBeUndefined();
+    const round2Messages = capturedBodies[1].messages as Array<{ role: string; content?: string }>;
+    expect(round2Messages.some((m) => m.role === 'tool' && m.content?.includes('12G /swapfile'))).toBe(true);
+    expect(completedReplies).toEqual(['[happy] Kemarin kita set swap 12 GB pakai fallocate!']);
+
+    // 3. Normal casual turn: 1 fetch only, no tool execution
+    capturedBodies.length = 0;
+    executeTool.mockClear();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      return makeMockSSEResponse('[happy] Pagi juga! Cerah banget ya hari ini.');
+    });
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u2',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Pagi! Cuaca hari ini enak banget ya.',
+          timestamp: '09:01',
+        },
+      ],
+      basePersona,
+      {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'test-key',
+        model: 'deepseek-chat',
+        ttsMode: 'follow-chat',
+      },
+      () => {},
+      (fullText) => completedReplies.push(fullText),
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool,
+        },
+      }
+    );
+
+    expect(capturedBodies).toHaveLength(1);
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('automatically falls back to selector recall and caches unsupported tool endpoints on HTTP 400', async () => {
+    const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+    const indexBlock =
+      '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] (yesterday, 2026-12-08) Meningkatkan Memory Swap Ubuntu';
+    const fallbackBlock =
+      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Meningkatkan Memory Swap Ubuntu"\nDeepSeek-chan: 12 GB swapfile.';
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const resolveFallbackBlock = vi.fn().mockResolvedValue(fallbackBlock);
+    const completed: string[] = [];
+
+    let fetchCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        return new Response(
+          JSON.stringify({ error: { message: 'This model does not support tools.' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return makeMockSSEResponse('[happy] Swap kemarin 12 GB ya!');
+    });
+
+    const localConfig: ApiConfig = {
+      provider: 'ollama',
+      baseUrl: 'http://localhost:11434/v1',
+      apiKey: '',
+      model: 'tiny-no-tools',
+      ttsMode: 'follow-chat',
+    };
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Swap kemarin berapa GB?',
+          timestamp: '09:00',
+        },
+      ],
+      basePersona,
+      localConfig,
+      () => {},
+      (fullText) => completed.push(fullText),
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+          resolveFallbackBlock,
+        },
+      }
+    );
+
+    expect(isModelToolCallingDisabled('http://localhost:11434/v1', 'tiny-no-tools')).toBe(true);
+    expect(resolveFallbackBlock).toHaveBeenCalledTimes(1);
+    expect(capturedBodies).toHaveLength(2);
+    expect(capturedBodies[0].tools).toBeDefined();
+    expect(capturedBodies[1].tools).toBeUndefined();
+    expect((capturedBodies[1].messages as Array<{ content: string }>)[0].content).toContain(fallbackBlock);
+    expect(completed).toEqual(['[happy] Swap kemarin 12 GB ya!']);
+
+    // Second turn on the same model goes directly to fallback without retrying `tools`
+    capturedBodies.length = 0;
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u2',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Lanjut ya',
+          timestamp: '09:02',
+        },
+      ],
+      basePersona,
+      localConfig,
+      () => {},
+      () => {},
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool: () => ({ toolResultContent: '', formattedBlock: '' }),
+          resolveFallbackBlock,
+        },
+      }
+    );
+
+    expect(capturedBodies).toHaveLength(1);
+    expect(capturedBodies[0].tools).toBeUndefined();
+    expect(resolveFallbackBlock).toHaveBeenCalledTimes(2);
   });
 });
