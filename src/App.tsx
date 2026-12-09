@@ -4,6 +4,7 @@ import { DEFAULT_CHARACTER_PACKAGE } from './characters/registry';
 import {
   buildChatSystemPrompt,
   generateEpisodicMemory,
+  getUserFormattedName,
   normalizeBaseUrl,
   parseResponseText,
   sendStreamingChatMessage,
@@ -25,6 +26,14 @@ import { shouldEvaluateTurnForMemory } from './services/memory/memoryGate';
 import { extractSavedMemoryOperations } from './services/memory/memoryExtractor';
 import { summarizeMutationBatch } from './services/memory/memoryReconciler';
 import { resolveLastInteractionTimestamp } from './services/memory/timeContext';
+import {
+  recallPastConversations,
+  resolveRecalledHistoryTokenCap,
+} from './services/memory/chatHistoryRecall';
+import {
+  generateSessionTitle,
+  shouldGenerateSessionTitle,
+} from './services/memory/sessionTitleService';
 
 import { useToasts } from './hooks/useToasts';
 import { useSpeechAudio } from './hooks/useSpeechAudio';
@@ -166,6 +175,7 @@ export function App() {
     selectSession,
     createNewChat,
     renameSession,
+    applyAutoTitle,
     deleteSession,
     clearAllSessions,
     updateSessionEmotion,
@@ -194,14 +204,30 @@ export function App() {
     memorySettingsRef.current = memorySettings;
   }, [memorySettings]);
 
-  const activeMemoryContextRef = useRef({ userId: userProfile?.id, characterId: currentPersona.id });
+  const activeMemoryContextRef = useRef({
+    userId: userProfile?.id,
+    characterId: currentPersona.id,
+    sessionId: activeSessionId,
+  });
   useEffect(() => {
-    activeMemoryContextRef.current = { userId: userProfile?.id, characterId: currentPersona.id };
-  }, [userProfile?.id, currentPersona.id]);
+    activeMemoryContextRef.current = {
+      userId: userProfile?.id,
+      characterId: currentPersona.id,
+      sessionId: activeSessionId,
+    };
+  }, [userProfile?.id, currentPersona.id, activeSessionId]);
 
   const [isLoading, setIsLoading] = useState(false);
   const compactingSessionsRef = useRef<Set<string>>(new Set());
   const extractingMemoriesRef = useRef<Set<string>>(new Set());
+  const titlingSessionsRef = useRef<Set<string>>(new Set());
+  const activeRequestIdRef = useRef(0);
+  const recallAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    recallAbortRef.current?.abort();
+    recallAbortRef.current = null;
+  }, [userProfile?.id, currentPersona.id, activeSessionId]);
 
   // 6. Global Keyboard Shortcuts (Esc to close active modal, Ctrl+K / Cmd+K for conversations)
   useEffect(() => {
@@ -252,8 +278,11 @@ export function App() {
   };
 
   // 8. Streaming Chat Execution
-  const executeStreamingChat = (contextMessages: ChatMessage[]) => {
+  const executeStreamingChat = async (contextMessages: ChatMessage[]) => {
     setIsLoading(true);
+    const requestId = ++activeRequestIdRef.current;
+    recallAbortRef.current?.abort();
+    recallAbortRef.current = null;
 
     const aiMsgId = (Date.now() + 1).toString();
     const placeholderAiMsg: ChatMessage = {
@@ -289,6 +318,8 @@ export function App() {
     let latestText = '';
 
     const targetSessionId = activeSessionId;
+    const targetUserId = userProfile?.id;
+    const targetCharacterId = currentPersona.id;
     const currentSession =
       (userProfile && targetSessionId ? getSession(userProfile.id, targetSessionId) : null) ||
       sessions.find((s) => s.id === targetSessionId);
@@ -296,6 +327,64 @@ export function App() {
     const lastSummarizedIndex = currentSession?.lastSummarizedIndex;
     const sessionEmotion = currentSession?.currentEmotion || currentEmotion;
     const activeSavedMemories = memorySettings.referenceSavedMemories ? savedMemories : undefined;
+
+    // On-demand past conversation recall (per-turn, Dual Gate + fail-open JSON selector)
+    let recalledHistoryBlock: string | undefined;
+    const latestUserMsgForRecall = [...contextMessages].reverse().find((m) => m.sender === 'user');
+    if (
+      memorySettingsRef.current.referenceChatHistory &&
+      latestUserMsgForRecall?.text.trim()
+    ) {
+      const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
+      const model = (apiConfig.model || '').trim();
+      const calibration =
+        normalizedBaseUrl && model ? getModelCalibration(normalizedBaseUrl, model) : 1;
+      const budget = resolveContextBudgets({
+        apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+        systemPromptTokens: 0,
+      });
+      const recallMaxTokens = resolveRecalledHistoryTokenCap(budget.totalBudget);
+      const abortController = new AbortController();
+      recallAbortRef.current = abortController;
+
+      try {
+        const recallResult = await recallPastConversations({
+          userText: latestUserMsgForRecall.text,
+          sessions: sessionsBeforeSend,
+          characterId: targetCharacterId,
+          activeSessionId: targetSessionId,
+          apiConfig,
+          persona: currentPersona,
+          userName: getUserFormattedName(userProfile),
+          maxTokens: recallMaxTokens,
+          calibration,
+          now: requestNow,
+          hasCustomLore: Boolean(currentPersona.customLore?.trim()),
+          signal: abortController.signal,
+        });
+        if (recallResult.block) {
+          recalledHistoryBlock = recallResult.block;
+        }
+      } catch {
+        // Fail open: never block chat sending on recall errors.
+      } finally {
+        if (recallAbortRef.current === abortController) {
+          recallAbortRef.current = null;
+        }
+      }
+
+      if (
+        activeRequestIdRef.current !== requestId ||
+        activeMemoryContextRef.current.userId !== targetUserId ||
+        activeMemoryContextRef.current.characterId !== targetCharacterId ||
+        activeMemoryContextRef.current.sessionId !== targetSessionId
+      ) {
+        if (activeRequestIdRef.current === requestId) {
+          setIsLoading(false);
+        }
+        return;
+      }
+    }
 
     sendStreamingChatMessage(
       contextMessages,
@@ -363,6 +452,29 @@ export function App() {
 
         soundService.playReceive();
         speakMessage(finalMsg, currentPersona, apiConfig);
+
+        // Silent background 1x descriptive auto-title on first substantive turn
+        if (userProfile && targetSessionId && !titlingSessionsRef.current.has(targetSessionId)) {
+          const sessionForTitle = getSession(userProfile.id, targetSessionId);
+          if (sessionForTitle && shouldGenerateSessionTitle(sessionForTitle, next)) {
+            const titleUserId = userProfile.id;
+            titlingSessionsRef.current.add(targetSessionId);
+            void generateSessionTitle({
+              messages: next,
+              persona: currentPersona,
+              apiConfig,
+              userProfile,
+            })
+              .then((generatedTitle) => {
+                if (!generatedTitle) return;
+                if (activeMemoryContextRef.current.userId !== titleUserId) return;
+                applyAutoTitle(targetSessionId, generatedTitle);
+              })
+              .finally(() => {
+                titlingSessionsRef.current.delete(targetSessionId);
+              });
+          }
+        }
 
         // Silent background rolling compaction (token-based)
         if (userProfile && targetSessionId && !compactingSessionsRef.current.has(targetSessionId)) {
@@ -507,8 +619,17 @@ export function App() {
       sessionEmotion,
       lastSummarizedIndex,
       activeSavedMemories,
-      chatTimeContext
-    );
+      chatTimeContext,
+      recalledHistoryBlock
+    ).catch((err: unknown) => {
+      if (updateFrameId) {
+        cancelAnimationFrame(updateFrameId);
+        updateFrameId = null;
+      }
+      console.error('Streaming startup error:', err);
+      setIsLoading(false);
+      addToast('error', 'AI Gateway Error', err instanceof Error ? err.message : 'Failed to start AI chat request.');
+    });
   };
 
   const handleSendMessage = (text: string) => {
@@ -525,7 +646,7 @@ export function App() {
     };
 
     const updatedMessages = [...messages, userMsg];
-    executeStreamingChat(updatedMessages);
+    void executeStreamingChat(updatedMessages);
   };
 
   const handleRegenerateResponse = () => {
@@ -542,7 +663,7 @@ export function App() {
     if (lastUserIndex === -1) return;
 
     const trimmedHistory = messages.slice(0, lastUserIndex + 1);
-    executeStreamingChat(trimmedHistory);
+    void executeStreamingChat(trimmedHistory);
   };
 
   const handleUpdateCustomLore = (newLore: string) => {

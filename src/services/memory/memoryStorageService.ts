@@ -123,6 +123,10 @@ export function getMemorySettings(userId: string): MemorySettings {
         typeof obj.autoSaveMemories === 'boolean'
           ? obj.autoSaveMemories
           : DEFAULT_MEMORY_SETTINGS.autoSaveMemories,
+      referenceChatHistory:
+        typeof obj.referenceChatHistory === 'boolean'
+          ? obj.referenceChatHistory
+          : DEFAULT_MEMORY_SETTINGS.referenceChatHistory,
     };
   } catch (err) {
     console.warn('[Viera Saved Memory] Failed to load memory settings.', err);

@@ -29,11 +29,13 @@ export interface SavedMemoryItem {
 export interface MemorySettings {
   referenceSavedMemories: boolean;
   autoSaveMemories: boolean;
+  referenceChatHistory: boolean;
 }
 
 export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
   referenceSavedMemories: true,
   autoSaveMemories: true,
+  referenceChatHistory: true,
 };
 
 export type MemoryOperation =

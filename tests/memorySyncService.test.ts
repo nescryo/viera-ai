@@ -219,10 +219,15 @@ describe('memoryStorageService', () => {
   it('defaults and persists per-user memory settings', () => {
     expect(getMemorySettings('u1')).toEqual(DEFAULT_MEMORY_SETTINGS);
 
-    saveMemorySettings('u1', { referenceSavedMemories: true, autoSaveMemories: false });
+    saveMemorySettings('u1', {
+      referenceSavedMemories: true,
+      autoSaveMemories: false,
+      referenceChatHistory: false,
+    });
     expect(getMemorySettings('u1')).toEqual({
       referenceSavedMemories: true,
       autoSaveMemories: false,
+      referenceChatHistory: false,
     });
     expect(getMemorySettings('u2')).toEqual(DEFAULT_MEMORY_SETTINGS);
   });

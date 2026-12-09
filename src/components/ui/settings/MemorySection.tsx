@@ -274,6 +274,21 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
                 onChange={(e) => onUpdateSettings({ autoSaveMemories: e.target.checked })}
               />
             </label>
+
+            <label className="settings-toggle-row">
+              <span className="settings-toggle-text">
+                <span className="settings-toggle-title">Reference chat history</span>
+                <span className="field-hint">
+                  Allow {persona.name} to recall relevant past conversations when you reference earlier chats or topics.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                className="settings-switch"
+                checked={settings.referenceChatHistory}
+                onChange={(e) => onUpdateSettings({ referenceChatHistory: e.target.checked })}
+              />
+            </label>
           </div>
 
           <div

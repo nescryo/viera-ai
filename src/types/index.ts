@@ -115,9 +115,13 @@ export interface UserProfile {
   createdAt: number;
 }
 
+export type SessionTitleSource = 'default' | 'auto' | 'manual';
+
 export interface ChatSession {
   id: string;               // Session UUID / Timestamp
   title: string;            // Conversation Title
+  /** Local-only provenance tracking so LLM auto-titling never overwrites manual renames. */
+  titleSource?: SessionTitleSource;
   characterId: string;      // Character ID ('deepseek-chan')
   provider?: string;        // Active model or provider tag
   createdAt: number;

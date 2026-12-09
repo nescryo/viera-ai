@@ -555,4 +555,79 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(extractorUser).toContain('- [m1] (project, updated 2026-10-05) Building Viera with React');
     expect(extractorUser).toContain('- [m2] (instruction) Reply concisely in Indonesian');
   });
+
+  it('appends recalledHistoryBlock at the dynamic tail of buildChatSystemPrompt and forwards it in streaming requests', async () => {
+    const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+    const recalledBlock =
+      '[RECALLED PAST CONVERSATIONS (ON-DEMAND)]:\n### Session: "Meningkatkan Memory Swap Ubuntu" (yesterday, 2026-12-08)\nNescryo: Cara tambah swap jadi 8 GB?';
+
+    const promptWithoutRecall = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'japanese-dub' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null }
+    );
+    const promptWithRecall = buildChatSystemPrompt(
+      basePersona,
+      { ttsMode: 'japanese-dub' },
+      sampleUser,
+      undefined,
+      'relaxed',
+      [],
+      { now, lastInteractionAt: null },
+      recalledBlock
+    );
+
+    const dubbingIdx = promptWithRecall.indexOf('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:');
+    const recallIdx = promptWithRecall.indexOf('[RECALLED PAST CONVERSATIONS (ON-DEMAND)]:');
+    expect(dubbingIdx).toBeGreaterThan(-1);
+    expect(recallIdx).toBeGreaterThan(dubbingIdx);
+    // Recalled history establishes prior context so "First conversation" is suppressed
+    expect(promptWithoutRecall).toContain('First conversation with this user.');
+    expect(promptWithRecall).not.toContain('First conversation with this user.');
+
+    const capturedBodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body));
+      }
+      return makeMockSSEResponse('[happy] Swap 8 GB kemarin pakai fallocate!');
+    });
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Kemarin swap Ubuntu berapa GB?',
+          timestamp: '09:00',
+        },
+      ],
+      basePersona,
+      {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        apiKey: 'test-key',
+        model: 'deepseek-chat',
+        ttsMode: 'follow-chat',
+      },
+      () => {},
+      () => {},
+      () => {},
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      recalledBlock
+    );
+
+    expect(capturedBodies).toHaveLength(1);
+    expect(capturedBodies[0].messages[0].content).toContain(recalledBlock);
+  });
 });

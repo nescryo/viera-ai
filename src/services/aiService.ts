@@ -274,7 +274,8 @@ export function buildChatSystemPrompt(
   sessionSummary?: string,
   currentEmotion?: string,
   savedMemories?: readonly SavedMemoryItem[],
-  timeContext?: ChatTimeContext
+  timeContext?: ChatTimeContext,
+  recalledHistoryBlock?: string
 ): string {
   const userName = getUserFormattedName(userProfile);
   let systemPrompt = '';
@@ -300,7 +301,8 @@ export function buildChatSystemPrompt(
     Boolean(timeContext?.hasPriorContext) ||
     hasCustomLore ||
     Boolean(savedMemories && savedMemories.length > 0) ||
-    Boolean(sessionSummary?.trim());
+    Boolean(sessionSummary?.trim()) ||
+    Boolean(recalledHistoryBlock?.trim());
   const effectiveTimeContext: ChatTimeContext = {
     ...timeContext,
     hasPriorContext,
@@ -391,6 +393,10 @@ User: "I've been working on this all day and feeling quite exhausted."
 Assistant: [relaxed] <ja>お疲れ様です。少し休憩を取って、無理をしないでくださいね。</ja> You've worked hard today. Please take a short break and don't push yourself too hard.`;
   }
 
+  if (recalledHistoryBlock?.trim()) {
+    systemPrompt += `\n\n${recalledHistoryBlock.trim()}`;
+  }
+
   return systemPrompt;
 }
 
@@ -410,7 +416,8 @@ export async function sendStreamingChatMessage(
   currentEmotion?: string,
   lastSummarizedIndex?: number,
   savedMemories?: readonly SavedMemoryItem[],
-  timeContext?: ChatTimeContext
+  timeContext?: ChatTimeContext,
+  recalledHistoryBlock?: string
 ): Promise<void> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
@@ -427,7 +434,8 @@ export async function sendStreamingChatMessage(
     sessionSummary,
     currentEmotion,
     savedMemories,
-    timeContext
+    timeContext,
+    recalledHistoryBlock
   );
 
   // Token-based sliding context window: send unsummarized messages starting at `lastSummarizedIndex`
