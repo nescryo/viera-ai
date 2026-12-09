@@ -265,6 +265,51 @@ export function truncateTextToTokenBudget(
 }
 
 /**
+ * Truncates text cleanly to a prefix ending in `...` so its estimated token count is
+ * strictly `<= maxTokens` without injecting multi-line compaction markers.
+ */
+export function truncatePlainTextToTokenBudget(
+  text: string,
+  maxTokens: number,
+  calibration = 1
+): string {
+  if (!text || !Number.isFinite(maxTokens) || maxTokens <= 0) return '';
+  const safeMaxTokens = Math.floor(maxTokens);
+  if (safeMaxTokens <= 0) return '';
+  if (estimateTextTokens(text, calibration) <= safeMaxTokens) {
+    return text;
+  }
+
+  const ellipsis = '...';
+  const ellipsisTokens = estimateTextTokens(ellipsis, calibration);
+  if (safeMaxTokens <= ellipsisTokens) {
+    return takePrefixWithinTokens(text, safeMaxTokens, calibration).trimEnd();
+  }
+
+  let prefix = takePrefixWithinTokens(text, safeMaxTokens - ellipsisTokens, calibration).trimEnd();
+  if (!prefix) {
+    return takePrefixWithinTokens(text, safeMaxTokens, calibration).trimEnd();
+  }
+
+  // Prefer breaking cleanly on a space near the end for spaced scripts.
+  if (prefix.length < text.length && !/\s/.test(text[prefix.length] ?? '')) {
+    const lastSpace = prefix.lastIndexOf(' ');
+    if (lastSpace > Math.floor(prefix.length * 0.7)) {
+      prefix = prefix.slice(0, lastSpace).trimEnd();
+    }
+  }
+
+  let candidate = `${prefix}${ellipsis}`;
+  while (prefix.length > 0 && estimateTextTokens(candidate, calibration) > safeMaxTokens) {
+    const nextLen = avoidBrokenHighSurrogateEnd(prefix, prefix.length - 1);
+    prefix = prefix.slice(0, nextLen).trimEnd();
+    candidate = prefix ? `${prefix}${ellipsis}` : '';
+  }
+
+  return candidate;
+}
+
+/**
  * Resolves the active context and compaction token budgets for the configured provider/model.
  */
 export function resolveContextBudgets(input: {

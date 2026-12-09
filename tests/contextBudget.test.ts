@@ -19,6 +19,7 @@ import {
   resetCalibrationCache,
   resolveContextBudgets,
   selectActiveMessages,
+  truncatePlainTextToTokenBudget,
   truncateTextToTokenBudget,
   updateCalibrationFactor,
 } from '../src/services/contextBudget';
@@ -335,6 +336,20 @@ describe('truncateTextToTokenBudget', () => {
     expect(estimateTextTokens(truncatedLatin, 1.4)).toBeLessThanOrEqual(200);
     expect(truncatedLatin).toContain('BEGIN');
     expect(truncatedLatin).toContain('END');
+  });
+
+  it('truncates plain text with an inline ellipsis without compaction markers', () => {
+    const longLine = 'Ubuntu swap configuration with fallocate and swappiness tuning '.repeat(40);
+    const clipped = truncatePlainTextToTokenBudget(longLine, 30, 1.2);
+    expect(estimateTextTokens(clipped, 1.2)).toBeLessThanOrEqual(30);
+    expect(clipped.endsWith('...')).toBe(true);
+    expect(clipped).not.toContain('truncated for memory compaction');
+    expect(clipped).not.toContain('\n');
+
+    const cjk = '日本語の長い会話ログをテストしています。'.repeat(100);
+    const clippedCjk = truncatePlainTextToTokenBudget(cjk, 25, CALIBRATION_MAX);
+    expect(estimateTextTokens(clippedCjk, CALIBRATION_MAX)).toBeLessThanOrEqual(25);
+    expect(clippedCjk.endsWith('...')).toBe(true);
   });
 });
 

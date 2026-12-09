@@ -235,6 +235,28 @@ export function containsSensitiveSecret(text: string): boolean {
   return SENSITIVE_SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const PEM_PRIVATE_KEY_BLOCK_REGEX =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+
+const REDACT_SECRET_PATTERNS: readonly RegExp[] = SENSITIVE_SECRET_PATTERNS.map(
+  (pattern) =>
+    new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
+);
+
+/**
+ * Redacts high-confidence credentials, tokens, private keys, and password assignments
+ * with `[redacted]` while preserving surrounding non-sensitive conversation context.
+ */
+export function redactSensitiveSecrets(text: string): string {
+  if (!text || !containsSensitiveSecret(text)) return text;
+
+  let redacted = text.replace(PEM_PRIVATE_KEY_BLOCK_REGEX, '[redacted]');
+  for (const pattern of REDACT_SECRET_PATTERNS) {
+    redacted = redacted.replace(pattern, '[redacted]');
+  }
+  return redacted;
+}
+
 function extractBalancedJsonCandidates(text: string): string[] {
   const candidates: string[] = [];
   for (let start = 0; start < text.length; start++) {

@@ -7,6 +7,7 @@ import {
   normalizeMemoryCategory,
   parseMemoryExtractorResponse,
   reconcileMemoryOperations,
+  redactSensitiveSecrets,
   resolveSavedMemoryTokenCap,
   revertMemoryMutationBatch,
   summarizeMutationBatch,
@@ -490,5 +491,28 @@ describe('summarizeMutationBatch', () => {
         timestamp: 3,
       })
     ).toBe('Forgot 1 memory');
+  });
+});
+
+describe('redactSensitiveSecrets', () => {
+  it('redacts API keys, tokens, passwords, and private key blocks while keeping benign text', () => {
+    const benign = 'We set Ubuntu swapfile to 12 GB with vm.swappiness=20.';
+    expect(redactSensitiveSecrets(benign)).toBe(benign);
+
+    const mixed =
+      'Try using sk-or-v1-abc123def456ghi789 with password: supersecret123 and ghp_1234567890abcdefghij123456 on Ubuntu.';
+    const redacted = redactSensitiveSecrets(mixed);
+    expect(redacted).toContain('Ubuntu');
+    expect(redacted).toContain('[redacted]');
+    expect(redacted).not.toContain('sk-or-v1-abc123def456ghi789');
+    expect(redacted).not.toContain('supersecret123');
+    expect(redacted).not.toContain('ghp_1234567890abcdefghij123456');
+    expect(containsSensitiveSecret(redacted)).toBe(false);
+
+    const pem = 'Key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nDone.';
+    const redactedPem = redactSensitiveSecrets(pem);
+    expect(redactedPem).toContain('[redacted]');
+    expect(redactedPem).toContain('Done.');
+    expect(redactedPem).not.toContain('MIIEowIBAAKCAQEA');
   });
 });
