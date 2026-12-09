@@ -3,9 +3,10 @@
 /**
  * Viera Chat History Recall End-to-End Benchmark
  *
- * Exercises the live Title-Indexed Cross-Session Chat History Recall pipeline
- * (auto-titling -> Dual Gate -> JSON session selector -> excerpt formatting -> live recall)
- * against the OpenAI-compatible benchmark endpoint configured via BENCHMARK_* in .env.
+ * Exercises the live LLM-native Title-Indexed Cross-Session Chat History Recall pipeline
+ * (LLM self-gated auto-titling -> compact title index -> single-hop `recall_past_chat` tool
+ * with automatic selector fallback -> live reply) against the OpenAI-compatible benchmark
+ * endpoint configured via BENCHMARK_* in .env.
  */
 
 import path from 'node:path';
@@ -69,6 +70,10 @@ async function preflightGatewayCheck({ normalizedBaseUrl, apiKey }) {
   if (apiKey) {
     headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
   }
+  if (normalizedBaseUrl.includes('openrouter.ai')) {
+    headers['HTTP-Referer'] = 'https://viera.app';
+    headers['X-Title'] = 'Viera History Recall Benchmark';
+  }
 
   const start = Date.now();
   try {
@@ -85,42 +90,6 @@ async function preflightGatewayCheck({ normalizedBaseUrl, apiKey }) {
   } catch (err) {
     const latencyMs = Date.now() - start;
     return { ok: false, latencyMs, reason: err instanceof Error ? err.message : String(err) };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-async function callChatCompletion({ normalizedBaseUrl, apiKey, model, systemPrompt, userPrompt }) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 40_000);
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) {
-    headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
-  }
-
-  try {
-    const response = await fetch(`${normalizedBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature: 0.4,
-        max_tokens: 300,
-        stream: false,
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
-    }
-    const data = await response.json();
-    return typeof data?.choices?.[0]?.message?.content === 'string'
-      ? data.choices[0].message.content
-      : '';
   } finally {
     clearTimeout(timeoutId);
   }
@@ -154,11 +123,18 @@ async function run() {
     const { generateSessionTitle, shouldGenerateSessionTitle } = titleMod;
     const {
       getRecallCandidateSessions,
-      shouldRecallPastSessions,
+      buildPastSessionsIndexPromptBlock,
+      buildRecallPastChatTool,
+      executeRecallPastChatTool,
       recallPastConversations,
       formatRecalledSessionsForPrompt,
     } = recallMod;
-    const { buildChatSystemPrompt, parseResponseText, normalizeBaseUrl } = aiServiceMod;
+    const {
+      buildChatSystemPrompt,
+      parseResponseText,
+      normalizeBaseUrl,
+      sendStreamingChatMessage,
+    } = aiServiceMod;
     const { DEFAULT_CHARACTER_PACKAGE } = registryMod;
 
     const normalizedBaseUrl = normalizeBaseUrl(activeBaseUrl);
@@ -234,7 +210,23 @@ async function run() {
         { title: 'New conversation', titleSource: 'default' },
         seedSessions[0].messages
       );
-      const gate = shouldRecallPastSessions('Kemarin kita set swap Ubuntu berapa GB?', seedSessions);
+      const candidates = getRecallCandidateSessions(seedSessions, persona.id, 'active-new');
+      const catalog = buildPastSessionsIndexPromptBlock({
+        candidates,
+        userName: 'Ari',
+        maxTokens: 500,
+        now: benchmarkNow,
+      });
+      const toolExec = executeRecallPastChatTool({
+        rawArguments: '{"sessionIds":["s1"]}',
+        index: catalog.index,
+        candidates,
+        userText: 'Kemarin kita set swap Ubuntu berapa GB?',
+        userName: 'Ari',
+        personaName: persona.name,
+        maxTokens: 600,
+        now: benchmarkNow,
+      });
       const block = formatRecalledSessionsForPrompt({
         sessions: [seedSessions[0]],
         userText: 'Kemarin kita set swap Ubuntu berapa GB?',
@@ -251,17 +243,25 @@ async function run() {
         'relaxed',
         [],
         { now: benchmarkNow, lastInteractionAt: benchmarkNow - DAY_MS },
-        block
+        undefined,
+        catalog.block
       );
 
-      if (!eligible || !gate.shouldRun || !prompt.includes('[RECALLED PAST CONVERSATIONS (ON-DEMAND)]:')) {
+      if (
+        !eligible ||
+        !catalog.block.includes('[PAST CONVERSATIONS INDEX (TITLES ONLY)]:') ||
+        !toolExec.selectedSessionIds.includes('sess-swap') ||
+        !block.includes('[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH ARI]:') ||
+        !prompt.includes('[PAST CONVERSATIONS INDEX (TITLES ONLY)]:')
+      ) {
         throw new Error('Dry-run chat history recall wiring check failed.');
       }
 
       console.log(`${c.green}${c.bold}Dry-run checks passed:${c.reset}`);
       console.log(`  - Auto-title eligibility : ${eligible}`);
-      console.log(`  - Dual Gate check        : shouldRun=${gate.shouldRun}, reason=${gate.reason}`);
-      console.log(`  - Prompt tail injection  : ${prompt.length} chars (contains recalled block)\n`);
+      console.log(`  - Tool index sessions    : ${catalog.index.includedSessions.length}`);
+      console.log(`  - Local tool execution   : selected=${JSON.stringify(toolExec.selectedSessionIds)}`);
+      console.log(`  - Prompt tail injection  : ${prompt.length} chars (contains index block)\n`);
       return 0;
     }
 
@@ -280,145 +280,229 @@ async function run() {
       ttsMode: 'follow-chat',
     };
 
-    const TOTAL_CASES = 5;
-    const caseResults = [];
-    const suiteStart = Date.now();
-
-    // Case 1: Auto-titling a substantive Indonesian exchange
-    {
-      const title = 'Case 1: Descriptive Session Auto-Title';
-      printCaseHeader(1, TOTAL_CASES, title, 'Verifies LLM generates a concise 3-7 word topic title.');
-      const start = Date.now();
-      const generated = await generateSessionTitle({
-        messages: seedSessions[0].messages,
-        persona,
-        apiConfig,
-        userProfile,
-      });
-      const latencyMs = Date.now() - start;
-      const wordCount = generated ? generated.split(/\s+/).length : 0;
-      const passed = Boolean(generated && wordCount >= 2 && wordCount <= 9 && /swap|ubuntu/i.test(generated));
-      console.log(`  ${c.gray}Generated :${c.reset} "${generated ?? '(null)'}" (${wordCount} words)`);
-      printCaseOutcome(passed, `title=${generated ?? 'null'}, words=${wordCount}`, latencyMs);
-      caseResults.push({ title, passed, latencyMs });
-    }
-
-    // Case 2: Normal turn skipped by Dual Gate (0 LLM calls)
-    {
-      const title = 'Case 2: Normal Turn SKIP (0 LLM Calls)';
-      printCaseHeader(2, TOTAL_CASES, title, 'Verifies unrelated casual message skips recall immediately.');
-      const start = Date.now();
-      const res = await recallPastConversations({
-        userText: 'Pagi! Cuaca hari ini enak banget buat jalan santai.',
-        sessions: seedSessions,
-        characterId: persona.id,
-        activeSessionId: 'active-new',
-        apiConfig,
-        persona,
+    const runChatTurnWithRecall = async (userPrompt, sessions) => {
+      const candidates = getRecallCandidateSessions(sessions, persona.id, 'active-new');
+      const catalog = buildPastSessionsIndexPromptBlock({
+        candidates,
         userName: 'Ari',
-        maxTokens: 600,
+        maxTokens: 500,
         now: benchmarkNow,
       });
-      const latencyMs = Date.now() - start;
-      const passed = res.gateReason === 'skip' && res.selectedSessionIds.length === 0 && res.block === '';
-      printCaseOutcome(passed, `gate=${res.gateReason}, selected=${res.selectedSessionIds.length}`, latencyMs);
-      caseResults.push({ title, passed, latencyMs });
-    }
+      const recalledIds = [];
+      let recalledBlock = '';
+      let usedFallback = false;
 
-    // Case 3: Explicit past-chat cue -> JSON selector + live recall reply
-    {
-      const title = 'Case 3: Explicit Past-Chat Recall + Live Reply';
-      printCaseHeader(3, TOTAL_CASES, title, 'Verifies explicit "kemarin" cue selects Ubuntu swap session and answers with 12 GB / swappiness=20.');
-      const userPrompt = 'Kemarin kita sempat bahas konfigurasi swap Ubuntu, kamu masih ingat ukurannya berapa GB dan swappiness-nya berapa?';
-      const start = Date.now();
-      const recall = await recallPastConversations({
-        userText: userPrompt,
-        sessions: seedSessions,
-        characterId: persona.id,
-        activeSessionId: 'active-new',
-        apiConfig,
+      const pastConversationRecall = catalog.block
+        ? {
+            indexPromptBlock: catalog.block,
+            tool: buildRecallPastChatTool(),
+            executeTool: (rawArgs) => {
+              const executed = executeRecallPastChatTool({
+                rawArguments: rawArgs,
+                index: catalog.index,
+                candidates,
+                userText: userPrompt,
+                userName: 'Ari',
+                personaName: persona.name,
+                maxTokens: 700,
+                now: benchmarkNow,
+              });
+              recalledIds.push(...executed.selectedSessionIds);
+              if (executed.formattedBlock) recalledBlock = executed.formattedBlock;
+              return executed;
+            },
+            resolveFallbackBlock: async (signal) => {
+              usedFallback = true;
+              const res = await recallPastConversations({
+                userText: userPrompt,
+                sessions,
+                characterId: persona.id,
+                activeSessionId: 'active-new',
+                apiConfig,
+                persona,
+                userName: 'Ari',
+                maxTokens: 700,
+                now: benchmarkNow,
+                signal,
+              });
+              recalledIds.push(...res.selectedSessionIds);
+              recalledBlock = res.block;
+              return res.block;
+            },
+          }
+        : undefined;
+
+      const messages = [
+        {
+          id: `u-${Date.now()}`,
+          sender: 'user',
+          characterId: persona.id,
+          text: userPrompt,
+          timestamp: '09:00',
+          createdAt: benchmarkNow,
+        },
+      ];
+
+      let rawReply = '';
+      let streamErr = null;
+      await sendStreamingChatMessage(
+        messages,
         persona,
-        userName: 'Ari',
-        maxTokens: 700,
-        now: benchmarkNow,
-      });
-      const systemPrompt = buildChatSystemPrompt(
-        persona,
         apiConfig,
+        () => {},
+        (fullText) => {
+          rawReply = fullText;
+        },
+        (err) => {
+          streamErr = err;
+        },
         userProfile,
         undefined,
         'relaxed',
+        0,
         [],
         { now: benchmarkNow, lastInteractionAt: benchmarkNow - DAY_MS },
-        recall.block
+        undefined,
+        { pastConversationRecall }
       );
-      const rawReply = await callChatCompletion({
-        normalizedBaseUrl,
-        apiKey: activeApiKey,
-        model: activeModel,
-        systemPrompt,
-        userPrompt,
-      });
+      if (streamErr) throw streamErr;
+
+      return {
+        rawReply,
+        parsed: parseResponseText(rawReply),
+        recalledIds,
+        recalledBlock,
+        usedFallback,
+      };
+    };
+
+    const TOTAL_CASES = 6;
+    const caseResults = [];
+    const suiteStart = Date.now();
+
+    // Case 1: Auto-titling (substantive topic vs greeting returning NONE)
+    {
+      const title = 'Case 1: LLM Self-Gated Auto-Title (Topic vs NONE)';
+      printCaseHeader(1, TOTAL_CASES, title, 'Verifies LLM returns a concise topic title for Ubuntu swap and null (NONE) for a pure greeting.');
+      const start = Date.now();
+      const [generated, greetingTitle] = await Promise.all([
+        generateSessionTitle({
+          messages: seedSessions[0].messages,
+          persona,
+          apiConfig,
+          userProfile,
+        }),
+        generateSessionTitle({
+          messages: [
+            { sender: 'user', text: 'Halo pagi!' },
+            { sender: 'ai', text: 'Pagi juga Ari! Ada yang bisa kubantu hari ini?' },
+          ],
+          persona,
+          apiConfig,
+          userProfile,
+        }),
+      ]);
       const latencyMs = Date.now() - start;
-      const parsed = parseResponseText(rawReply);
-      const selectedRight = recall.selectedSessionIds.includes('sess-swap');
-      const recalls12Gb = /\b12\s*gb\b/i.test(parsed.cleanText);
-      const recallsSwappiness = /\b20\b/.test(parsed.cleanText);
+      const wordCount = generated ? generated.split(/\s+/).length : 0;
+      const passed =
+        Boolean(generated && wordCount >= 2 && wordCount <= 9 && /swap|ubuntu/i.test(generated)) &&
+        greetingTitle === null;
+      console.log(`  ${c.gray}Topic     :${c.reset} "${generated ?? '(null)'}" (${wordCount} words)`);
+      console.log(`  ${c.gray}Greeting  :${c.reset} ${greetingTitle === null ? 'null (NONE)' : `"${greetingTitle}"`}`);
+      printCaseOutcome(passed, `topic=${generated ?? 'null'}, greetingSkipped=${greetingTitle === null}`, latencyMs);
+      caseResults.push({ title, passed, latencyMs });
+    }
+
+    // Case 2: Normal casual turn skips recall tool (single LLM call)
+    {
+      const title = 'Case 2: Normal Casual Turn (0 Recall Calls)';
+      printCaseHeader(2, TOTAL_CASES, title, 'Verifies unrelated casual chat replies directly without calling recall_past_chat.');
+      const start = Date.now();
+      const res = await runChatTurnWithRecall(
+        'Pagi! Cuaca hari ini enak banget buat jalan santai.',
+        seedSessions
+      );
+      const latencyMs = Date.now() - start;
+      const passed = res.recalledIds.length === 0 && res.parsed.cleanText.length > 0;
+      console.log(`  ${c.gray}Recalled  :${c.reset} ${JSON.stringify(res.recalledIds)} (fallback=${res.usedFallback})`);
+      console.log(`  ${c.gray}Reply     :${c.reset} "${res.parsed.cleanText}"`);
+      printCaseOutcome(passed, `recalled=${res.recalledIds.length}`, latencyMs);
+      caseResults.push({ title, passed, latencyMs });
+    }
+
+    // Case 3: False-positive temporal cue ("kemarin" about unrelated daily life)
+    {
+      const title = 'Case 3: Casual "Kemarin" Story (No False-Positive Recall)';
+      printCaseHeader(3, TOTAL_CASES, title, 'Verifies mentioning "kemarin" in an unrelated story does NOT recall yesterday\'s Ubuntu swap session.');
+      const start = Date.now();
+      const res = await runChatTurnWithRecall(
+        'Kemarin aku habis makan bakso pedas banget sampai keringetan!',
+        seedSessions
+      );
+      const latencyMs = Date.now() - start;
+      const passed = !res.recalledIds.includes('sess-swap') && !/swap|ubuntu|fallocate/i.test(res.parsed.cleanText);
+      console.log(`  ${c.gray}Recalled  :${c.reset} ${JSON.stringify(res.recalledIds)} (fallback=${res.usedFallback})`);
+      console.log(`  ${c.gray}Reply     :${c.reset} "${res.parsed.cleanText}"`);
+      printCaseOutcome(passed, `falsePositive=${res.recalledIds.includes('sess-swap')}`, latencyMs);
+      caseResults.push({ title, passed, latencyMs });
+    }
+
+    // Case 4: Natural past-chat recall + exact details
+    {
+      const title = 'Case 4: Past-Chat Recall + Live Exact Reply';
+      printCaseHeader(4, TOTAL_CASES, title, 'Verifies recalling Ubuntu swap session and answering with 12 GB and swappiness=20.');
+      const start = Date.now();
+      const res = await runChatTurnWithRecall(
+        'Kemarin kita sempat bahas konfigurasi swap Ubuntu, kamu masih ingat ukurannya berapa GB dan swappiness-nya berapa?',
+        seedSessions
+      );
+      const latencyMs = Date.now() - start;
+      const selectedRight = res.recalledIds.includes('sess-swap');
+      const recalls12Gb = /\b12\s*gb\b/i.test(res.parsed.cleanText);
+      const recallsSwappiness = /\b20\b/.test(res.parsed.cleanText);
       const passed = selectedRight && recalls12Gb && recallsSwappiness;
-      console.log(`  ${c.gray}Selected  :${c.reset} ${JSON.stringify(recall.selectedSessionIds)} (gate=${recall.gateReason})`);
-      console.log(`  ${c.gray}Reply     :${c.reset} "${parsed.cleanText}"`);
+      console.log(`  ${c.gray}Recalled  :${c.reset} ${JSON.stringify(res.recalledIds)} (fallback=${res.usedFallback})`);
+      console.log(`  ${c.gray}Reply     :${c.reset} "${res.parsed.cleanText}"`);
       printCaseOutcome(passed, `selectedSwap=${selectedRight}, recalls12GB=${recalls12Gb}, recalls20=${recallsSwappiness}`, latencyMs);
       caseResults.push({ title, passed, latencyMs });
     }
 
-    // Case 4: Implicit topic-overlap query (no "kemarin" word)
+    // Case 5: Implicit single-entity recall (no temporal cue, only "Tokio")
     {
-      const title = 'Case 4: Implicit Title-Match Recall';
-      printCaseHeader(4, TOTAL_CASES, title, 'Verifies mentioning "Tokio Rust" without temporal cues triggers title_match and selects Rust session.');
-      const userPrompt = 'Lanjut belajar async Rust pakai Tokio yuk, crate HTTP client apa yang kamu sarankan?';
+      const title = 'Case 5: Implicit Single-Entity Recall + Live Reply';
+      printCaseHeader(5, TOTAL_CASES, title, 'Verifies mentioning only "Tokio" without temporal words recalls the Rust session and reqwest.');
       const start = Date.now();
-      const recall = await recallPastConversations({
-        userText: userPrompt,
-        sessions: seedSessions,
-        characterId: persona.id,
-        activeSessionId: 'active-new',
-        apiConfig,
-        persona,
-        userName: 'Ari',
-        maxTokens: 700,
-        now: benchmarkNow,
-      });
+      const res = await runChatTurnWithRecall(
+        'Crate HTTP client buat Tokio yang sempat kita obrolin itu namanya apa ya?',
+        seedSessions
+      );
       const latencyMs = Date.now() - start;
-      const passed = recall.gateReason === 'title_match' && recall.selectedSessionIds.includes('sess-rust');
-      console.log(`  ${c.gray}Selected  :${c.reset} ${JSON.stringify(recall.selectedSessionIds)} (gate=${recall.gateReason})`);
-      printCaseOutcome(passed, `gate=${recall.gateReason}, selectedRust=${recall.selectedSessionIds.includes('sess-rust')}`, latencyMs);
+      const selectedRust = res.recalledIds.includes('sess-rust');
+      const recallsReqwest = /\breqwest\b/i.test(res.parsed.cleanText);
+      const passed = selectedRust && recallsReqwest;
+      console.log(`  ${c.gray}Recalled  :${c.reset} ${JSON.stringify(res.recalledIds)} (fallback=${res.usedFallback})`);
+      console.log(`  ${c.gray}Reply     :${c.reset} "${res.parsed.cleanText}"`);
+      printCaseOutcome(passed, `selectedRust=${selectedRust}, recallsReqwest=${recallsReqwest}`, latencyMs);
       caseResults.push({ title, passed, latencyMs });
     }
 
-    // Case 5: Deleted session produces zero ghost recall
+    // Case 6: Deleted session produces zero ghost recall
     {
-      const title = 'Case 5: Deleted Session Zero Ghost Recall';
-      printCaseHeader(5, TOTAL_CASES, title, 'Verifies removing sess-swap from sessions immediately eliminates it from recall.');
+      const title = 'Case 6: Deleted Session Zero Ghost Recall';
+      printCaseHeader(6, TOTAL_CASES, title, 'Verifies removing sess-swap from sessions immediately eliminates it from recall.');
       const start = Date.now();
       const afterDelete = seedSessions.filter((s) => s.id !== 'sess-swap');
       const candidates = getRecallCandidateSessions(afterDelete, persona.id, 'active-new');
-      const recall = await recallPastConversations({
-        userText: 'Soal swap Ubuntu 12 GB itu gimana ya?',
-        sessions: afterDelete,
-        characterId: persona.id,
-        activeSessionId: 'active-new',
-        apiConfig,
-        persona,
-        userName: 'Ari',
-        maxTokens: 700,
-        now: benchmarkNow,
-      });
+      const res = await runChatTurnWithRecall(
+        'Soal swap Ubuntu 12 GB itu gimana ya?',
+        afterDelete
+      );
       const latencyMs = Date.now() - start;
       const passed =
         !candidates.some((s) => s.id === 'sess-swap') &&
-        !recall.selectedSessionIds.includes('sess-swap') &&
-        !/12\s*gb|fallocate/i.test(recall.block);
-      printCaseOutcome(passed, `candidates=${candidates.length}, ghostFound=${recall.selectedSessionIds.includes('sess-swap')}`, latencyMs);
+        !res.recalledIds.includes('sess-swap') &&
+        !/fallocate/i.test(res.recalledBlock);
+      printCaseOutcome(passed, `candidates=${candidates.length}, ghostFound=${res.recalledIds.includes('sess-swap')}`, latencyMs);
       caseResults.push({ title, passed, latencyMs });
     }
 
