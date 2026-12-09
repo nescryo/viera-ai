@@ -126,6 +126,7 @@ async function run() {
       buildPastSessionsIndexPromptBlock,
       buildRecallPastChatTool,
       executeRecallPastChatTool,
+      mergeRecallToolArguments,
       recallPastConversations,
       formatRecalledSessionsForPrompt,
     } = recallMod;
@@ -311,6 +312,12 @@ async function run() {
               if (executed.formattedBlock) recalledBlock = executed.formattedBlock;
               return executed;
             },
+            mergeToolArguments: (rawArgumentsList) =>
+              mergeRecallToolArguments(
+                rawArgumentsList,
+                catalog.index.shortIdToRealId,
+                catalog.index.realIdToShortId
+              ),
             resolveFallbackBlock: async (signal) => {
               usedFallback = true;
               const res = await recallPastConversations({

@@ -656,6 +656,57 @@ export function executeRecallPastChatTool(
   };
 }
 
+/**
+ * Merges and deduplicates multiple parallel `recall_past_chat` tool call argument payloads
+ * into a single bounded JSON arguments string within `maxSelected` sessions and `maxFocusTerms`.
+ */
+export function mergeRecallToolArguments(
+  rawArgumentsList: readonly string[],
+  shortIdToRealId: ReadonlyMap<string, string>,
+  realIdToShortId: ReadonlyMap<string, string>,
+  maxSelected = MAX_RECALLED_SESSIONS,
+  maxFocusTerms = MAX_RECALL_FOCUS_TERMS
+): string {
+  const mergedRealIds: string[] = [];
+  const seenRealIds = new Set<string>();
+  const rawFocusTerms: string[] = [];
+
+  for (const rawArgs of rawArgumentsList) {
+    const parsed = parseRecallToolArguments(
+      rawArgs,
+      shortIdToRealId,
+      maxSelected,
+      maxFocusTerms
+    );
+    if (!parsed || parsed.sessionIds.length === 0) continue;
+
+    let contributedOrMatched = false;
+    for (const realId of parsed.sessionIds) {
+      if (seenRealIds.has(realId)) {
+        contributedOrMatched = true;
+        continue;
+      }
+      if (mergedRealIds.length < maxSelected) {
+        seenRealIds.add(realId);
+        mergedRealIds.push(realId);
+        contributedOrMatched = true;
+      }
+    }
+
+    if (contributedOrMatched) {
+      rawFocusTerms.push(...parsed.focusTerms);
+    }
+  }
+
+  const mergedShortIds = mergedRealIds.map((realId) => realIdToShortId.get(realId) ?? realId);
+  const mergedFocus = normalizeFocusTerms(rawFocusTerms, maxFocusTerms);
+  return JSON.stringify(
+    mergedFocus.length > 0
+      ? { sessionIds: mergedShortIds, focus: mergedFocus }
+      : { sessionIds: mergedShortIds }
+  );
+}
+
 function buildRecentContextSection(
   recentMessages: readonly Pick<ChatMessage, 'sender' | 'text' | 'rawText'>[] | undefined,
   userName: string,

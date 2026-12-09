@@ -7,6 +7,7 @@ import {
   getUserFormattedName,
   normalizeBaseUrl,
   parseResponseText,
+  resetToolSupportCache,
   sendStreamingChatMessage,
   type StreamingChatRecallOptions,
 } from './services/aiService';
@@ -32,6 +33,7 @@ import {
   buildRecallPastChatTool,
   executeRecallPastChatTool,
   getRecallCandidateSessions,
+  mergeRecallToolArguments,
   recallPastConversations,
   resolvePastSessionsIndexTokenCap,
   resolveRecalledHistoryTokenCap,
@@ -261,6 +263,7 @@ export function App() {
 
   // 7. Configuration & Authentication Handlers
   const handleSaveConfig = (newConfig: ApiConfig) => {
+    resetToolSupportCache();
     setApiConfig(newConfig);
     localStorage.setItem('viera_api_config', JSON.stringify(newConfig));
     addToast('success', 'Configuration Saved', 'AI model and voice synthesis preferences updated successfully.');
@@ -391,6 +394,12 @@ export function App() {
                 now: requestNow,
                 hasCustomLore,
               }),
+            mergeToolArguments: (rawArgumentsList) =>
+              mergeRecallToolArguments(
+                rawArgumentsList,
+                catalog.index.shortIdToRealId,
+                catalog.index.realIdToShortId
+              ),
             resolveFallbackBlock: async (signal) => {
               if (!memorySettingsRef.current.referenceChatHistory) return '';
               const recallResult = await recallPastConversations({
@@ -419,6 +428,10 @@ export function App() {
       if (chatAbortRef.current === requestAbortController) {
         chatAbortRef.current = null;
       }
+    };
+
+    const removeLivePlaceholder = () => {
+      setMessages((prev) => prev.filter((msg) => msg.id !== aiMsgId));
     };
 
     void sendStreamingChatMessage(
@@ -664,6 +677,7 @@ export function App() {
         }
         releaseAbortController();
         if (activeRequestIdRef.current !== requestId) return;
+        removeLivePlaceholder();
         console.error("Streaming error:", err);
         setIsLoading(false);
         addToast('error', 'AI Gateway Error', 'Failed to retrieve response from AI engine. Please verify your connection or API key.');
@@ -686,6 +700,7 @@ export function App() {
       }
       releaseAbortController();
       if (activeRequestIdRef.current !== requestId) return;
+      removeLivePlaceholder();
       console.error('Streaming startup error:', err);
       setIsLoading(false);
       addToast('error', 'AI Gateway Error', err instanceof Error ? err.message : 'Failed to start AI chat request.');

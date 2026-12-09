@@ -116,6 +116,44 @@ function makeMockToolCallSSEResponse(
   });
 }
 
+function makeMockMultiToolCallSSEResponse(
+  calls: Array<{ id: string; name: string; args: string }>
+): Response {
+  const encoder = new TextEncoder();
+  const lines = [
+    ...calls.map(
+      (call, index) =>
+        `data: ${JSON.stringify({
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index,
+                    id: call.id,
+                    type: 'function',
+                    function: { name: call.name, arguments: call.args },
+                  },
+                ],
+              },
+            },
+          ],
+        })}\n\n`
+    ),
+    'data: [DONE]\n\n',
+  ];
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(lines.join('')));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
 beforeEach(() => {
   resetCalibrationCache();
   resetToolSupportCache();
@@ -697,7 +735,7 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     });
     const completedReplies: string[] = [];
 
-    // 2. Recall turn: Round 1 emits chunked tool_calls -> local execute -> Round 2 streams reply (without tools)
+    // 2. Recall turn: Round 1 emits chunked tool_calls -> local execute -> Round 2 streams reply with tool_choice: 'none'
     let callCount = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       if (init?.body && typeof init.body === 'string') {
@@ -755,7 +793,8 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(capturedBodies).toHaveLength(2);
     expect(capturedBodies[0].tools).toBeDefined();
     expect(executeTool).toHaveBeenCalledWith('{"sessionIds":["s1"]}');
-    expect(capturedBodies[1].tools).toBeUndefined();
+    expect(capturedBodies[1].tools).toEqual([buildRecallPastChatTool()]);
+    expect(capturedBodies[1].tool_choice).toBe('none');
     const round2Messages = capturedBodies[1].messages as Array<{ role: string; content?: string }>;
     expect(round2Messages.some((m) => m.role === 'tool' && m.content?.includes('12G /swapfile'))).toBe(true);
     expect(completedReplies).toEqual(['[happy] Kemarin kita set swap 12 GB pakai fallocate!']);
@@ -1246,10 +1285,13 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(onError).not.toHaveBeenCalled();
     expect(capturedBodies).toHaveLength(3);
     expect(capturedBodies[0].tools).toBeDefined();
+    expect(capturedBodies[1].tools).toEqual([buildRecallPastChatTool()]);
+    expect(capturedBodies[1].tool_choice).toBe('none');
     expect(
       (capturedBodies[1].messages as Array<{ role: string }>).some((m) => m.role === 'tool')
     ).toBe(true);
     expect(capturedBodies[2].tools).toBeUndefined();
+    expect(capturedBodies[2].tool_choice).toBeUndefined();
     const retryMessages = capturedBodies[2].messages as Array<{ role: string; content: string }>;
     expect(retryMessages.some((m) => m.role === 'tool')).toBe(false);
     expect(retryMessages[0].content).toContain(recalledSnippet);
@@ -1333,5 +1375,245 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
     expect((onError.mock.calls[0][0] as Error).message).toContain('Unprocessable request payload');
+  });
+
+  it('merges parallel recall_past_chat tool calls into one execution and avoids duplicate recall blocks on Round 2 fallback', async () => {
+    const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+    const indexBlock =
+      '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] Swap Ubuntu\n- [s2] Async Rust\n- [s3] Ramen';
+    const recalledSnippet =
+      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Swap Ubuntu"\nDeepSeek-chan: 12 GB + swappiness=20.';
+
+    const apiConfig: ApiConfig = {
+      provider: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'parallel-tool-model',
+      ttsMode: 'follow-chat',
+    };
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const executeTool = vi.fn().mockReturnValue({
+      toolResultContent: recalledSnippet,
+      formattedBlock: recalledSnippet,
+    });
+    const mergeToolArguments = vi.fn().mockReturnValue('{"sessionIds":["s1","s2"],"focus":["12 GB","tokio"]}');
+    const completed: string[] = [];
+
+    let callCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        return makeMockMultiToolCallSSEResponse([
+          { id: 'call_1', name: RECALL_PAST_CHAT_TOOL_NAME, args: '{"sessionIds":["s1"],"focus":["12 GB"]}' },
+          { id: 'call_2', name: RECALL_PAST_CHAT_TOOL_NAME, args: '{"sessionIds":["s2"],"focus":["tokio"]}' },
+          { id: 'call_3', name: RECALL_PAST_CHAT_TOOL_NAME, args: '{"sessionIds":["s3"],"focus":["ramen"]}' },
+        ]);
+      }
+      return makeMockSSEResponse('[happy] Kemarin swap 12 GB dan kita juga bahas Tokio!');
+    });
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Ingat swap Ubuntu sama Tokio kemarin?',
+          timestamp: '09:00',
+        },
+      ],
+      basePersona,
+      apiConfig,
+      () => {},
+      (fullText) => completed.push(fullText),
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool,
+          mergeToolArguments,
+        },
+      }
+    );
+
+    expect(mergeToolArguments).toHaveBeenCalledTimes(1);
+    expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(executeTool).toHaveBeenCalledWith('{"sessionIds":["s1","s2"],"focus":["12 GB","tokio"]}');
+    expect(capturedBodies).toHaveLength(2);
+    const round2ToolMsgs = (
+      capturedBodies[1].messages as Array<{ role: string; tool_call_id?: string; content?: string }>
+    ).filter((m) => m.role === 'tool');
+    expect(round2ToolMsgs).toHaveLength(3);
+    expect(round2ToolMsgs.map((m) => m.tool_call_id)).toEqual(['call_1', 'call_2', 'call_3']);
+    expect(round2ToolMsgs[0].content).toBe(recalledSnippet);
+    expect(round2ToolMsgs[1].content).toContain('Merged into the earlier recall_past_chat tool result');
+    expect(round2ToolMsgs[2].content).toContain('Merged into the earlier recall_past_chat tool result');
+    expect(completed).toEqual(['[happy] Kemarin swap 12 GB dan kita juga bahas Tokio!']);
+
+    // Parallel tool calls + Round 2 rejection fallback injects formattedBlock only once
+    capturedBodies.length = 0;
+    executeTool.mockClear();
+    completed.length = 0;
+    callCount = 0;
+    const fallbackConfig: ApiConfig = { ...apiConfig, model: 'parallel-tool-fallback' };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        return makeMockMultiToolCallSSEResponse([
+          { id: 'call_p1', name: RECALL_PAST_CHAT_TOOL_NAME, args: '{"sessionIds":["s1"]}' },
+          { id: 'call_p2', name: RECALL_PAST_CHAT_TOOL_NAME, args: '{"sessionIds":["s2"]}' },
+        ]);
+      }
+      if (callCount === 2) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Tool role unsupported' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return makeMockSSEResponse('[happy] Fallback reply!');
+    });
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u2',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Cek ulang dong!',
+          timestamp: '09:01',
+        },
+      ],
+      basePersona,
+      fallbackConfig,
+      () => {},
+      (fullText) => completed.push(fullText),
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool,
+          mergeToolArguments,
+        },
+      }
+    );
+
+    expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(capturedBodies).toHaveLength(3);
+    const plainSystemContent = (capturedBodies[2].messages as Array<{ content: string }>)[0].content;
+    const headerMatches = plainSystemContent.match(
+      /\[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO\]:/g
+    );
+    expect(headerMatches).toHaveLength(1);
+    expect(completed).toEqual(['[happy] Fallback reply!']);
+  });
+
+  it('recovers via plain streaming without poisoning toolSupportCache if Round 2 ignores tool_choice: none', async () => {
+    const now = new Date(2026, 11, 9, 9, 0, 0).getTime();
+    const indexBlock =
+      '[PAST CONVERSATIONS INDEX (TITLES ONLY)]:\n- [s1] Swap Ubuntu';
+    const recalledSnippet =
+      '[RECALLED MEMORIES FROM EARLIER CONVERSATIONS WITH NESCRYO]:\n### "Swap Ubuntu"\nDeepSeek-chan: 12 GB swapfile.';
+
+    const apiConfig: ApiConfig = {
+      provider: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'stubborn-tool-choice-model',
+      ttsMode: 'follow-chat',
+    };
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const completed: string[] = [];
+    let callCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.body && typeof init.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        return makeMockToolCallSSEResponse('call_1', RECALL_PAST_CHAT_TOOL_NAME, [
+          '{"sessionIds":["s1"]}',
+        ]);
+      }
+      if (callCount === 2) {
+        return makeMockToolCallSSEResponse('call_2', RECALL_PAST_CHAT_TOOL_NAME, [
+          '{"sessionIds":["s1"]}',
+        ]);
+      }
+      return makeMockSSEResponse('[happy] Kemarin swap 12 GB!');
+    });
+
+    await sendStreamingChatMessage(
+      [
+        {
+          id: 'u1',
+          sender: 'user',
+          characterId: 'deepseek-chan',
+          text: 'Swap kemarin berapa GB?',
+          timestamp: '09:00',
+        },
+      ],
+      basePersona,
+      apiConfig,
+      () => {},
+      (fullText) => completed.push(fullText),
+      (err) => {
+        throw err;
+      },
+      sampleUser,
+      undefined,
+      'relaxed',
+      0,
+      undefined,
+      { now },
+      undefined,
+      {
+        pastConversationRecall: {
+          indexPromptBlock: indexBlock,
+          tool: buildRecallPastChatTool(),
+          executeTool: () => ({
+            toolResultContent: recalledSnippet,
+            formattedBlock: recalledSnippet,
+          }),
+        },
+      }
+    );
+
+    expect(capturedBodies).toHaveLength(3);
+    expect(capturedBodies[1].tool_choice).toBe('none');
+    expect(capturedBodies[2].tools).toBeUndefined();
+    expect((capturedBodies[2].messages as Array<{ content: string }>)[0].content).toContain(
+      recalledSnippet
+    );
+    expect(isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model)).toBe(false);
+    expect(completed).toEqual(['[happy] Kemarin swap 12 GB!']);
   });
 });

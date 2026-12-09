@@ -58,6 +58,8 @@ export interface StreamingChatRecallOptions {
     toolResultContent: string;
     formattedBlock: string;
   };
+  /** Optional index-aware merger used when Round 1 emits multiple parallel recall tool calls. */
+  mergeToolArguments?: (rawArgumentsList: readonly string[]) => string;
   /**
    * Automatic zero-regex selector fallback invoked only when the endpoint/model
    * does not support native OpenAI tool calling.
@@ -97,6 +99,70 @@ const TOOL_REJECTION_CANDIDATE_STATUSES = new Set([400, 404, 422, 501]);
 
 function isToolRejectionCandidateStatus(status: number): boolean {
   return TOOL_REJECTION_CANDIDATE_STATUSES.has(status);
+}
+
+function mergeParallelRecallArgumentsFallback(rawArgumentsList: readonly string[]): string {
+  const sessionIds: string[] = [];
+  const seenIds = new Set<string>();
+  const focus: string[] = [];
+  const seenFocus = new Set<string>();
+
+  for (const raw of rawArgumentsList) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    const rec = parsed as Record<string, unknown>;
+    const rawIds = rec.sessionIds ?? rec.session_ids ?? rec.ids;
+    const idList = Array.isArray(rawIds)
+      ? rawIds
+      : typeof rawIds === 'string'
+        ? [rawIds]
+        : [];
+
+    let contributedOrMatched = false;
+    for (const entry of idList) {
+      if (typeof entry !== 'string') continue;
+      const cleaned = entry.trim().replace(/^\[|\]$/g, '');
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seenIds.has(key)) {
+        contributedOrMatched = true;
+        continue;
+      }
+      if (sessionIds.length < 2) {
+        seenIds.add(key);
+        sessionIds.push(cleaned);
+        contributedOrMatched = true;
+      }
+    }
+
+    if (!contributedOrMatched) continue;
+    const rawFocus = rec.focus ?? rec.keywords ?? rec.queries;
+    const focusList = Array.isArray(rawFocus)
+      ? rawFocus
+      : typeof rawFocus === 'string'
+        ? [rawFocus]
+        : [];
+    for (const term of focusList) {
+      if (focus.length >= 6) break;
+      if (typeof term !== 'string') continue;
+      const cleanedTerm = term.trim().replace(/\s+/g, ' ');
+      if (!cleanedTerm) continue;
+      const focusKey = cleanedTerm.toLowerCase();
+      if (seenFocus.has(focusKey)) continue;
+      seenFocus.add(focusKey);
+      focus.push(cleanedTerm);
+    }
+  }
+
+  if (sessionIds.length === 0) {
+    return rawArgumentsList[0] ?? '{}';
+  }
+  return JSON.stringify(focus.length > 0 ? { sessionIds, focus } : { sessionIds });
 }
 
 /**
@@ -763,22 +829,42 @@ export async function sendStreamingChatMessage(
 
       if (externalSignal?.aborted) return;
 
-      // Single-hop local tool execution (<1ms) followed by final streamed reply without `tools`.
+      // Single-hop local tool execution (<1ms) followed by final streamed reply with `tool_choice: 'none'`.
       if (round1Stream.text.length > 0) {
         onToken('', '');
       }
 
-      const formattedBlocks: string[] = [];
-      const toolMessages = round1Stream.toolCalls.map((tc) => {
+      const matchingRecallIndices: number[] = [];
+      round1Stream.toolCalls.forEach((tc, idx) => {
         if (tc.function.name === recallOptions.tool.function.name) {
-          const executed = recallOptions.executeTool(tc.function.arguments);
-          if (executed.formattedBlock) {
-            formattedBlocks.push(executed.formattedBlock);
-          }
+          matchingRecallIndices.push(idx);
+        }
+      });
+
+      let primaryRecallResult: { toolResultContent: string; formattedBlock: string } | null = null;
+      if (matchingRecallIndices.length > 0) {
+        const rawRecallArgs = matchingRecallIndices.map(
+          (idx) => round1Stream.toolCalls[idx].function.arguments
+        );
+        const mergedArguments =
+          rawRecallArgs.length === 1
+            ? rawRecallArgs[0]
+            : recallOptions.mergeToolArguments
+              ? recallOptions.mergeToolArguments(rawRecallArgs)
+              : mergeParallelRecallArgumentsFallback(rawRecallArgs);
+        primaryRecallResult = recallOptions.executeTool(mergedArguments);
+      }
+
+      const primaryRecallIndex = matchingRecallIndices[0];
+      const toolMessages = round1Stream.toolCalls.map((tc, idx) => {
+        if (tc.function.name === recallOptions.tool.function.name && primaryRecallResult) {
           return {
             role: 'tool',
             tool_call_id: tc.id,
-            content: executed.toolResultContent,
+            content:
+              idx === primaryRecallIndex
+                ? primaryRecallResult.toolResultContent
+                : 'Merged into the earlier recall_past_chat tool result above. Use those recalled excerpts directly.',
           };
         }
         return {
@@ -800,6 +886,8 @@ export async function sendStreamingChatMessage(
           },
           ...toolMessages,
         ],
+        tools: [recallOptions.tool],
+        tool_choice: 'none',
         temperature: 0.7,
         max_tokens: budget.outputReserveTokens,
         stream: true,
@@ -808,7 +896,7 @@ export async function sendStreamingChatMessage(
       if (!round2.ok) {
         if (isToolRejectionCandidateStatus(round2.status)) {
           if (externalSignal?.aborted) return;
-          await runPlainStreaming(formattedBlocks.join('\n\n') || undefined, () => {
+          await runPlainStreaming(primaryRecallResult?.formattedBlock || undefined, () => {
             toolSupportCache.set(toolCacheKey, false);
           });
           return;
@@ -817,6 +905,11 @@ export async function sendStreamingChatMessage(
       }
 
       const round2Stream = await readSSEChatCompletionStream(round2.response, onToken);
+      if (!round2Stream.text.trim() && round2Stream.toolCalls.length > 0) {
+        if (externalSignal?.aborted) return;
+        await runPlainStreaming(primaryRecallResult?.formattedBlock || undefined);
+        return;
+      }
       const { emotions, actions } = parseResponseText(round2Stream.text);
       onComplete(round2Stream.text, emotions, actions);
       return;

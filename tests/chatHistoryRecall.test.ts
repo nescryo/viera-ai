@@ -12,6 +12,7 @@ import {
   executeRecallPastChatTool,
   formatRecalledSessionsForPrompt,
   getRecallCandidateSessions,
+  mergeRecallToolArguments,
   parseRecallToolArguments,
   parseSessionSelectorResponse,
   recallPastConversations,
@@ -708,6 +709,55 @@ describe('chatHistoryRecall tool execution, focus terms, JSON selector fallback,
     expect(missing.focusTerms).toEqual([]);
     expect(missing.formattedBlock).toBe('');
     expect(missing.toolResultContent).toContain('No matching past conversation details');
+  });
+
+  it('merges parallel recall_past_chat arguments within session/focus caps and ignores unknown or overflow focus', () => {
+    const thirdSession = makeSession({
+      id: 'sess-rust',
+      title: 'Async Rust',
+      updatedAt: NOW - 3 * DAY_MS,
+      messages: [makeMsg('r-u1', 'user', 'Tokio setup?', NOW - 3 * DAY_MS)],
+    });
+    const fourthSession = makeSession({
+      id: 'sess-cooking',
+      title: 'Ramen Recipe',
+      updatedAt: NOW - 4 * DAY_MS,
+      messages: [makeMsg('c-u1', 'user', 'Tonkotsu broth', NOW - 4 * DAY_MS)],
+    });
+    const threePlusCandidates = [...candidates, thirdSession, fourthSession];
+    const index = buildSessionIndexForSelector(threePlusCandidates, NOW);
+
+    // Unknown ID s99 is skipped so subsequent valid IDs (s1, s2) stay eligible;
+    // overflow session s3 and its focus terms are excluded, while duplicate s1 retains its focus.
+    const merged = mergeRecallToolArguments(
+      [
+        '{"sessionIds":["s99"],"focus":["ghost-term"]}',
+        '{"sessionIds":["s1"],"focus":["swappiness","12 GB"]}',
+        '{"sessionIds":["s1","s2"],"focus":["SWAPPINESS","Sicilian","3. d4"]}',
+        '{"sessionIds":["s3","s4"],"focus":["tokio","tonkotsu"]}',
+      ],
+      index.shortIdToRealId,
+      index.realIdToShortId
+    );
+    expect(JSON.parse(merged)).toEqual({
+      sessionIds: ['s1', 's2'],
+      focus: ['swappiness', '12 GB', 'Sicilian', '3. d4'],
+    });
+
+    // Focus list is capped at MAX_RECALL_FOCUS_TERMS across merged calls
+    const manyFocusMerged = mergeRecallToolArguments(
+      [
+        '{"sessionIds":["s1"],"focus":["f1","f2","f3","f4"]}',
+        '{"sessionIds":["s2"],"focus":["f5","f6","f7"]}',
+      ],
+      index.shortIdToRealId,
+      index.realIdToShortId
+    );
+    expect(JSON.parse(manyFocusMerged)).toEqual({
+      sessionIds: ['s1', 's2'],
+      focus: ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'],
+    });
+    expect(MAX_RECALL_FOCUS_TERMS).toBe(6);
   });
 
   it('scores focus matches by count and tie-breaks newest matching turn first', () => {
