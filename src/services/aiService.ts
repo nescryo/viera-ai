@@ -396,7 +396,14 @@ export async function readSSEChatCompletionStream(
             entry.id = rawCall.id;
           }
           if (typeof rawCall.function?.name === 'string' && rawCall.function.name) {
-            entry.function.name += rawCall.function.name;
+            const incomingName = rawCall.function.name;
+            if (!entry.function.name) {
+              entry.function.name = incomingName;
+            } else if (incomingName !== entry.function.name) {
+              entry.function.name = incomingName.startsWith(entry.function.name)
+                ? incomingName
+                : entry.function.name + incomingName;
+            }
           }
           if (typeof rawCall.function?.arguments === 'string' && rawCall.function.arguments) {
             entry.function.arguments += rawCall.function.arguments;

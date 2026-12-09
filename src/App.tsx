@@ -179,6 +179,7 @@ export function App() {
     messages,
     setMessages,
     currentEmotion,
+    setCurrentEmotion,
     syncMessagesToSession,
     appendMessages,
     saveChessGame,
@@ -445,8 +446,10 @@ export function App() {
           const { emotions } = parseResponseText(fullTextSoFar);
           if (emotions.length > 0) {
             const activeEmotion = emotions[emotions.length - 1];
-            updateSessionEmotion(activeEmotion);
+            setCurrentEmotion(activeEmotion);
           }
+        } else {
+          setCurrentEmotion(sessionEmotion);
         }
 
         if (!updateFrameId) {
@@ -482,6 +485,12 @@ export function App() {
         releaseAbortController();
         if (activeRequestIdRef.current !== requestId) return;
         setIsLoading(false);
+        if (!fullText.trim()) {
+          removeLivePlaceholder();
+          setCurrentEmotion(sessionEmotion);
+          addToast('warning', 'Empty Response', 'The AI returned an empty response. Please try again.');
+          return;
+        }
         const { emotions, actions, cleanText, jaText } = parseResponseText(fullText);
         let finalEmotion = currentEmotion;
         if (emotions.length > 0) {
@@ -678,6 +687,7 @@ export function App() {
         releaseAbortController();
         if (activeRequestIdRef.current !== requestId) return;
         removeLivePlaceholder();
+        setCurrentEmotion(sessionEmotion);
         console.error("Streaming error:", err);
         setIsLoading(false);
         addToast('error', 'AI Gateway Error', 'Failed to retrieve response from AI engine. Please verify your connection or API key.');
@@ -701,6 +711,7 @@ export function App() {
       releaseAbortController();
       if (activeRequestIdRef.current !== requestId) return;
       removeLivePlaceholder();
+      setCurrentEmotion(sessionEmotion);
       console.error('Streaming startup error:', err);
       setIsLoading(false);
       addToast('error', 'AI Gateway Error', err instanceof Error ? err.message : 'Failed to start AI chat request.');

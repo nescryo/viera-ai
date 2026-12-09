@@ -5,6 +5,7 @@ import {
   buildChatSystemPrompt,
   generateEpisodicMemory,
   isModelToolCallingDisabled,
+  readSSEChatCompletionStream,
   resetToolSupportCache,
   sendStreamingChatMessage,
 } from '../src/services/aiService';
@@ -1615,5 +1616,76 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     );
     expect(isModelToolCallingDisabled(apiConfig.baseUrl, apiConfig.model)).toBe(false);
     expect(completed).toEqual(['[happy] Kemarin swap 12 GB!']);
+  });
+
+  it('accumulates SSE tool_calls function.name safely across repeated, fragmented, and cumulative deltas', async () => {
+    const encoder = new TextEncoder();
+    const makeStreamResponse = (nameChunks: Array<{ name: string; args: string }>) => {
+      const lines = [
+        ...nameChunks.map(
+          (chunk, i) =>
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: i === 0 ? 'call_sse_1' : undefined,
+                        type: 'function',
+                        function: { name: chunk.name, arguments: chunk.args },
+                      },
+                    ],
+                  },
+                },
+              ],
+            })}\n\n`
+        ),
+        'data: [DONE]\n\n',
+      ];
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(lines.join('')));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      );
+    };
+
+    const repeated = await readSSEChatCompletionStream(
+      makeStreamResponse([
+        { name: RECALL_PAST_CHAT_TOOL_NAME, args: '{"session' },
+        { name: RECALL_PAST_CHAT_TOOL_NAME, args: 'Ids":["s1"]}' },
+      ]),
+      () => {}
+    );
+    expect(repeated.toolCalls).toHaveLength(1);
+    expect(repeated.toolCalls[0].function.name).toBe(RECALL_PAST_CHAT_TOOL_NAME);
+    expect(JSON.parse(repeated.toolCalls[0].function.arguments)).toEqual({ sessionIds: ['s1'] });
+
+    const fragmented = await readSSEChatCompletionStream(
+      makeStreamResponse([
+        { name: 'recall_', args: '{"session' },
+        { name: 'past_chat', args: 'Ids":["s2"]}' },
+      ]),
+      () => {}
+    );
+    expect(fragmented.toolCalls).toHaveLength(1);
+    expect(fragmented.toolCalls[0].function.name).toBe(RECALL_PAST_CHAT_TOOL_NAME);
+    expect(JSON.parse(fragmented.toolCalls[0].function.arguments)).toEqual({ sessionIds: ['s2'] });
+
+    const cumulative = await readSSEChatCompletionStream(
+      makeStreamResponse([
+        { name: 'recall', args: '{"session' },
+        { name: 'recall_past', args: 'Ids":["s3"' },
+        { name: 'recall_past_chat', args: ']}' },
+      ]),
+      () => {}
+    );
+    expect(cumulative.toolCalls).toHaveLength(1);
+    expect(cumulative.toolCalls[0].function.name).toBe(RECALL_PAST_CHAT_TOOL_NAME);
+    expect(JSON.parse(cumulative.toolCalls[0].function.arguments)).toEqual({ sessionIds: ['s3'] });
   });
 });
