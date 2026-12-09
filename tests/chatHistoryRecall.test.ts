@@ -19,8 +19,10 @@ import {
   tokenizeForRecall,
 } from '../src/services/memory/chatHistoryRecall';
 import {
+  MAX_SESSION_TITLE_CHARS,
   generateSessionTitle,
   isSubstantiveForTitle,
+  parseGeneratedTitleResponse,
   sanitizeGeneratedTitle,
   shouldGenerateSessionTitle,
 } from '../src/services/memory/sessionTitleService';
@@ -93,15 +95,17 @@ afterEach(() => {
 });
 
 describe('sessionTitleService', () => {
-  it('applies a minimal structural guard without a brittle phatic regex (and runs linearly on long laughter)', () => {
+  it('applies a minimal structural guard without digit, length, or phatic heuristics', () => {
     expect(isSubstantiveForTitle('')).toBe(false);
     expect(isSubstantiveForTitle('   ')).toBe(false);
     expect(isSubstantiveForTitle('😂😂')).toBe(false);
     expect(isSubstantiveForTitle('???')).toBe(false);
-    expect(isSubstantiveForTitle('12345')).toBe(false);
-    expect(isSubstantiveForTitle('a')).toBe(false);
 
-    // Words like "know" / "now" and long Indonesian laughter must never be rejected or stall regex backtracking
+    // Digits, single characters, short words, long Indonesian laughter, and CJK all pass structural check
+    expect(isSubstantiveForTitle('404')).toBe(true);
+    expect(isSubstantiveForTitle('12345')).toBe(true);
+    expect(isSubstantiveForTitle('C')).toBe(true);
+    expect(isSubstantiveForTitle('a')).toBe(true);
     expect(isSubstantiveForTitle('know')).toBe(true);
     expect(isSubstantiveForTitle('now')).toBe(true);
     expect(isSubstantiveForTitle('wkwk'.repeat(40) + ' kocak banget')).toBe(true);
@@ -145,36 +149,79 @@ describe('sessionTitleService', () => {
     ).toBe(true);
   });
 
-  it('sanitizes think blocks, markdown prefixes, quotes, and rejects NONE or emojis', () => {
-    expect(sanitizeGeneratedTitle('Title: "Meningkatkan Memory Swap Ubuntu."')).toBe(
+  it('applies minimal structural sanitization without corrupting code symbols or headings', () => {
+    expect(sanitizeGeneratedTitle('  "Meningkatkan   Memory\nSwap Ubuntu."  ')).toBe(
       'Meningkatkan Memory Swap Ubuntu'
     );
-    expect(sanitizeGeneratedTitle('**Title:** Meningkatkan Memory Swap Ubuntu')).toBe(
-      'Meningkatkan Memory Swap Ubuntu'
+    expect(sanitizeGeneratedTitle('「Rustの非同期設計」')).toBe('Rustの非同期設計');
+    expect(sanitizeGeneratedTitle('Python __init__ & Subject - Verb Agreement.')).toBe(
+      'Python __init__ & Subject - Verb Agreement'
     );
-    expect(sanitizeGeneratedTitle('## Title: Swap Ubuntu')).toBe('Swap Ubuntu');
-    expect(sanitizeGeneratedTitle('タイトル: 「Rustの非同期設計」')).toBe('Rustの非同期設計');
-    expect(sanitizeGeneratedTitle('```plain-text\n**Saved Vs Episodic Memory Design**\n```')).toBe(
-      'Saved Vs Episodic Memory Design'
-    );
-    expect(
-      sanitizeGeneratedTitle('<think>\nLet me pick a title...\n</think>\nMeningkatkan Memory Swap Ubuntu')
-    ).toBe('Meningkatkan Memory Swap Ubuntu');
-    // Unclosed <think> should never leak `<think>` as a permanent session title
-    expect(sanitizeGeneratedTitle('<think>\nStill thinking without closing tag')).toBeNull();
+    expect(sanitizeGeneratedTitle('C')).toBe('C');
     // Preserves legitimate internal quote pairs instead of breaking them
     expect(sanitizeGeneratedTitle('"Async" vs "Sync"')).toBe('"Async" vs "Sync"');
     expect(sanitizeGeneratedTitle('「Async」と「Sync」')).toBe('「Async」と「Sync」');
 
-    // LLM self-gate `NONE`, generic placeholders, and symbols only are rejected
-    expect(sanitizeGeneratedTitle('NONE')).toBeNull();
-    expect(sanitizeGeneratedTitle('none.')).toBeNull();
-    expect(sanitizeGeneratedTitle('New conversation')).toBeNull();
-    expect(sanitizeGeneratedTitle('Chat')).toBeNull();
+    // Empty, punctuation/symbol-only, and exact default placeholder are rejected
+    expect(sanitizeGeneratedTitle('')).toBeNull();
+    expect(sanitizeGeneratedTitle('   ')).toBeNull();
     expect(sanitizeGeneratedTitle('🔥🔥🔥')).toBeNull();
+    expect(sanitizeGeneratedTitle('???')).toBeNull();
+    expect(sanitizeGeneratedTitle('New conversation')).toBeNull();
+    expect(sanitizeGeneratedTitle('  new conversation. ')).toBeNull();
+
+    // Safely truncates long titles at MAX_SESSION_TITLE_CHARS (60) respecting word boundaries & surrogates
+    const longTitle =
+      'Configuring Ubuntu Swapfile And Kernel Swappiness Settings For Low RAM Laptops';
+    const truncated = sanitizeGeneratedTitle(longTitle);
+    expect(truncated).not.toBeNull();
+    expect(truncated!.length).toBeLessThanOrEqual(MAX_SESSION_TITLE_CHARS);
+    expect(truncated).toBe('Configuring Ubuntu Swapfile And Kernel Swappiness Settings');
+
+    const withSurrogateAtBoundary = `${'a'.repeat(MAX_SESSION_TITLE_CHARS - 1)}😀tail`;
+    const safeSurrogate = sanitizeGeneratedTitle(withSurrogateAtBoundary);
+    expect(safeSurrogate).toBe('a'.repeat(MAX_SESSION_TITLE_CHARS - 1));
   });
 
-  it('generates and applies auto-title once, respects LLM NONE self-gate, and protects manual renames', async () => {
+  it('parses strict structured JSON title responses and rejects non-JSON prose without guessing', () => {
+    expect(parseGeneratedTitleResponse('{"title": "Meningkatkan Memory Swap Ubuntu"}')).toBe(
+      'Meningkatkan Memory Swap Ubuntu'
+    );
+    expect(parseGeneratedTitleResponse('{"title": null}')).toBeNull();
+    expect(parseGeneratedTitleResponse('{"title": 404}')).toBeNull();
+    expect(parseGeneratedTitleResponse('{"other": "Ubuntu Swap"}')).toBeNull();
+
+    // Reasoning blocks are stripped and the final JSON payload wins
+    expect(
+      parseGeneratedTitleResponse('<think>{"title": "draft"}</think>\n{"title": "Final Topic"}')
+    ).toBe('Final Topic');
+    expect(parseGeneratedTitleResponse('<think>{"title": "unclosed draft"}')).toBeNull();
+    expect(
+      parseGeneratedTitleResponse(
+        'Draft {"title": "First Draft"} then revised {"title": "Final Topic"}'
+      )
+    ).toBe('Final Topic');
+    expect(
+      parseGeneratedTitleResponse(
+        'Draft {"title": "First Draft"} actually greeting only {"title": null}'
+      )
+    ).toBeNull();
+
+    // Fenced JSON preserves __init__ and "Subject - Verb Agreement" without brittle stripping
+    expect(
+      parseGeneratedTitleResponse(
+        '```json\n{"title": "Python __init__ & Subject - Verb Agreement"}\n```'
+      )
+    ).toBe('Python __init__ & Subject - Verb Agreement');
+
+    // Plain non-JSON prose is strictly rejected (no plain-text guessing)
+    expect(parseGeneratedTitleResponse('Here is a concise title:\nUbuntu Swap')).toBeNull();
+    expect(parseGeneratedTitleResponse('NONE (greeting only)')).toBeNull();
+    expect(parseGeneratedTitleResponse('NONE')).toBeNull();
+    expect(parseGeneratedTitleResponse('"Meningkatkan Memory Swap Ubuntu"')).toBeNull();
+  });
+
+  it('generates and applies structured JSON auto-title once, respects null self-gate, and rejects prose', async () => {
     const mockStorage = createMemoryStorageMock();
     vi.stubGlobal('localStorage', mockStorage);
 
@@ -190,7 +237,7 @@ describe('sessionTitleService', () => {
       if (typeof init?.body === 'string') capturedBodies.push(init.body);
       return new Response(
         JSON.stringify({
-          choices: [{ message: { content: '"Meningkatkan Memory Swap Ubuntu"' } }],
+          choices: [{ message: { content: '{"title": "Meningkatkan Memory Swap Ubuntu"}' } }],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
@@ -203,15 +250,67 @@ describe('sessionTitleService', () => {
     });
     expect(generated).toBe('Meningkatkan Memory Swap Ubuntu');
     expect(capturedBodies[0]).toContain('Bantu aku meningkatkan memory swap di Ubuntu');
+    expect(capturedBodies[0]).toContain('{\\"title\\": null}');
 
     const updated = applyAutoSessionTitle(userId, sess.id, generated!);
     expect(updated?.title).toBe('Meningkatkan Memory Swap Ubuntu');
     expect(updated?.titleSource).toBe('auto');
 
-    // LLM returning NONE for greetings leaves the title untouched
+    // Fenced JSON preserving Python dunder methods and "Subject -" phrasing
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
-        JSON.stringify({ choices: [{ message: { content: 'NONE' } }] }),
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '```json\n{"title": "Python __init__ & Subject - Verb Agreement"}\n```',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const fencedTitle = await generateSessionTitle({
+      messages: [
+        makeMsg('p1', 'user', 'Jelaskan Python __init__ dan Subject - Verb Agreement'),
+        makeMsg('p2', 'ai', 'Oke, kita bahas keduanya.'),
+      ],
+      persona: { name: 'DeepSeek-chan' },
+      apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
+    });
+    expect(fencedTitle).toBe('Python __init__ & Subject - Verb Agreement');
+
+    // Reasoning block before final JSON returns final topic
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '<think>{"title": "draft"}</think>\n{"title": "Final Topic"}',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const thoughtTitle = await generateSessionTitle({
+      messages: [
+        makeMsg('t1', 'user', 'Mari bahas final topic'),
+        makeMsg('t2', 'ai', 'Siap!'),
+      ],
+      persona: { name: 'DeepSeek-chan' },
+      apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
+    });
+    expect(thoughtTitle).toBe('Final Topic');
+
+    // LLM returning {"title": null} for greetings leaves the title untouched
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"title": null}' } }] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     );
@@ -221,6 +320,25 @@ describe('sessionTitleService', () => {
       apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
     });
     expect(skipped).toBeNull();
+
+    // Plain non-JSON prose fails open as null instead of guessing
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Here is a concise title:\nUbuntu Swap' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const rejectedProse = await generateSessionTitle({
+      messages: [
+        makeMsg('n1', 'user', 'Bantu swap Ubuntu'),
+        makeMsg('n2', 'ai', 'Oke!'),
+      ],
+      persona: { name: 'DeepSeek-chan' },
+      apiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'k', model: 'deepseek-chat' },
+    });
+    expect(rejectedProse).toBeNull();
 
     // Manual rename always takes priority and blocks subsequent auto-title calls
     const sess2 = createSession(userId, 'deepseek-chan');
