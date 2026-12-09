@@ -10,6 +10,7 @@
     "test": "vitest run",
     "benchmark": "node --experimental-strip-types --env-file=.env scripts/benchmark_persona.mjs",
     "benchmark:memory": "node --experimental-strip-types --env-file=.env scripts/benchmark_memory.mjs",
+    "benchmark:history": "node --experimental-strip-types --env-file=.env scripts/benchmark_history.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

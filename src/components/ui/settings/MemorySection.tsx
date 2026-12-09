@@ -159,7 +159,7 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
       setAddError(
         isAtCapacity
           ? 'Memory capacity reached. Delete an existing item first.'
-          : 'Could not save memory (duplicate or sensitive secret detected).'
+          : 'Could not save memory (duplicate or invalid content).'
       );
       return;
     }
@@ -189,7 +189,7 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
     }
     const updated = onEditMemory(id, trimmed, editCategory);
     if (!updated) {
-      setEditError('Could not update memory (duplicate or sensitive secret detected).');
+      setEditError('Could not update memory (duplicate or invalid content).');
       return;
     }
     cancelEdit();
@@ -272,6 +272,21 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
                 checked={settings.autoSaveMemories}
                 disabled={!settings.referenceSavedMemories}
                 onChange={(e) => onUpdateSettings({ autoSaveMemories: e.target.checked })}
+              />
+            </label>
+
+            <label className="settings-toggle-row">
+              <span className="settings-toggle-text">
+                <span className="settings-toggle-title">Reference chat history</span>
+                <span className="field-hint">
+                  Allow {persona.name} to recall relevant past conversations when you reference earlier chats or topics.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                className="settings-switch"
+                checked={settings.referenceChatHistory}
+                onChange={(e) => onUpdateSettings({ referenceChatHistory: e.target.checked })}
               />
             </label>
           </div>

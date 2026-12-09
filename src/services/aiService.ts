@@ -23,6 +23,7 @@ import {
   type ChatTimeContext,
 } from './memory/timeContext';
 import type { SavedMemoryItem } from './memory/memoryTypes';
+import type { ChatToolDefinition } from './memory/chatHistoryRecall';
 
 export type ChatPromptApiConfig = Pick<ApiConfig, 'ttsMode'> &
   Partial<Pick<ApiConfig, 'baseUrl' | 'model' | 'provider' | 'modelContextLengths'>>;
@@ -33,11 +34,135 @@ export interface StreamUsageInfo {
   totalTokens?: number;
 }
 
+export interface StreamToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export interface StreamCompletionResult {
+  text: string;
+  toolCalls: StreamToolCall[];
+}
+
+export interface StreamingChatRecallOptions {
+  /** Compact title-only catalog appended to the system prompt in tool-calling mode. */
+  indexPromptBlock: string;
+  /** OpenAI-compatible function tool schema (`recall_past_chat`). */
+  tool: ChatToolDefinition;
+  /** Local executor invoked when the LLM calls the recall tool. */
+  executeTool: (rawArguments: string) => {
+    toolResultContent: string;
+    formattedBlock: string;
+  };
+  /** Optional index-aware merger used when Round 1 emits multiple parallel recall tool calls. */
+  mergeToolArguments?: (rawArgumentsList: readonly string[]) => string;
+  /**
+   * Automatic zero-regex selector fallback invoked only when the endpoint/model
+   * does not support native OpenAI tool calling.
+   */
+  resolveFallbackBlock?: (signal?: AbortSignal) => Promise<string>;
+}
+
+export interface SendStreamingChatOptions {
+  pastConversationRecall?: StreamingChatRecallOptions;
+  signal?: AbortSignal;
+}
+
 export interface ParsedDualOutput {
   emotions: string[];
   actions: string[];
   jaText: string;
   enText: string;
+}
+
+const toolSupportCache = new Map<string, boolean>();
+
+function getToolSupportCacheKey(baseUrl: string, model: string): string {
+  return `${(baseUrl || '').trim().toLowerCase()}::${(model || '').trim().toLowerCase()}`;
+}
+
+/** Clears cached tool-calling compatibility state (primarily for unit tests). */
+export function resetToolSupportCache(): void {
+  toolSupportCache.clear();
+}
+
+/** Returns true when a `(baseUrl, model)` pair has previously rejected OpenAI tool calling. */
+export function isModelToolCallingDisabled(baseUrl: string, model: string): boolean {
+  return toolSupportCache.get(getToolSupportCacheKey(baseUrl, model)) === false;
+}
+
+const TOOL_REJECTION_CANDIDATE_STATUSES = new Set([400, 404, 422, 501]);
+
+function isToolRejectionCandidateStatus(status: number): boolean {
+  return TOOL_REJECTION_CANDIDATE_STATUSES.has(status);
+}
+
+function mergeParallelRecallArgumentsFallback(rawArgumentsList: readonly string[]): string {
+  const sessionIds: string[] = [];
+  const seenIds = new Set<string>();
+  const focus: string[] = [];
+  const seenFocus = new Set<string>();
+
+  for (const raw of rawArgumentsList) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    const rec = parsed as Record<string, unknown>;
+    const rawIds = rec.sessionIds ?? rec.session_ids ?? rec.ids;
+    const idList = Array.isArray(rawIds)
+      ? rawIds
+      : typeof rawIds === 'string'
+        ? [rawIds]
+        : [];
+
+    let contributedOrMatched = false;
+    for (const entry of idList) {
+      if (typeof entry !== 'string') continue;
+      const cleaned = entry.trim().replace(/^\[|\]$/g, '');
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seenIds.has(key)) {
+        contributedOrMatched = true;
+        continue;
+      }
+      if (sessionIds.length < 2) {
+        seenIds.add(key);
+        sessionIds.push(cleaned);
+        contributedOrMatched = true;
+      }
+    }
+
+    if (!contributedOrMatched) continue;
+    const rawFocus = rec.focus ?? rec.keywords ?? rec.queries;
+    const focusList = Array.isArray(rawFocus)
+      ? rawFocus
+      : typeof rawFocus === 'string'
+        ? [rawFocus]
+        : [];
+    for (const term of focusList) {
+      if (focus.length >= 6) break;
+      if (typeof term !== 'string') continue;
+      const cleanedTerm = term.trim().replace(/\s+/g, ' ');
+      if (!cleanedTerm) continue;
+      const focusKey = cleanedTerm.toLowerCase();
+      if (seenFocus.has(focusKey)) continue;
+      seenFocus.add(focusKey);
+      focus.push(cleanedTerm);
+    }
+  }
+
+  if (sessionIds.length === 0) {
+    return rawArgumentsList[0] ?? '{}';
+  }
+  return JSON.stringify(focus.length > 0 ? { sessionIds, focus } : { sessionIds });
 }
 
 /**
@@ -210,13 +335,14 @@ function extractStreamUsage(json: unknown): StreamUsageInfo | null {
 }
 
 /**
- * Helper to process OpenAI-compatible SSE readable stream
+ * Helper to process an OpenAI-compatible SSE chat completion stream, collecting both
+ * streamed text deltas and optional streamed function `tool_calls`.
  */
-export async function readSSEResponseStream(
+export async function readSSEChatCompletionStream(
   response: Response,
   onToken: (token: string, fullTextSoFar: string) => void,
   onUsage?: (usage: StreamUsageInfo) => void
-): Promise<string> {
+): Promise<StreamCompletionResult> {
   if (!response.body) {
     throw new Error('Response body is null');
   }
@@ -225,17 +351,66 @@ export async function readSSEResponseStream(
   const decoder = new TextDecoder('utf-8');
   let fullText = '';
   let buffer = '';
+  const toolCallsByIndex = new Map<number, StreamToolCall>();
 
   const processDataLine = (line: string) => {
     const trimmed = line.trim();
     if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) return;
     try {
       const json = JSON.parse(trimmed.substring(6));
-      const content = json.choices?.[0]?.delta?.content || '';
+      const delta = json.choices?.[0]?.delta;
+      const content = typeof delta?.content === 'string' ? delta.content : '';
       if (content) {
         fullText += content;
         onToken(content, fullText);
       }
+
+      if (Array.isArray(delta?.tool_calls)) {
+        for (const rawCall of delta.tool_calls as Array<{
+          index?: number;
+          id?: string;
+          function?: { name?: string; arguments?: string };
+        }>) {
+          let idx: number;
+          if (typeof rawCall.index === 'number' && Number.isFinite(rawCall.index)) {
+            idx = rawCall.index;
+          } else if (rawCall.id) {
+            const existingIdx = [...toolCallsByIndex.entries()].find(
+              ([, entry]) => entry.id === rawCall.id
+            )?.[0];
+            idx = existingIdx !== undefined ? existingIdx : toolCallsByIndex.size;
+          } else {
+            idx = Math.max(0, toolCallsByIndex.size - 1);
+          }
+
+          let entry = toolCallsByIndex.get(idx);
+          if (!entry) {
+            entry = {
+              id: typeof rawCall.id === 'string' ? rawCall.id : '',
+              type: 'function',
+              function: { name: '', arguments: '' },
+            };
+            toolCallsByIndex.set(idx, entry);
+          }
+          if (typeof rawCall.id === 'string' && rawCall.id) {
+            entry.id = rawCall.id;
+          }
+          if (typeof rawCall.function?.name === 'string' && rawCall.function.name) {
+            const incomingName = rawCall.function.name;
+            if (!entry.function.name) {
+              entry.function.name = incomingName;
+            } else if (incomingName !== entry.function.name) {
+              entry.function.name = incomingName.startsWith(entry.function.name)
+                ? incomingName
+                : entry.function.name + incomingName;
+            }
+          }
+          if (typeof rawCall.function?.arguments === 'string' && rawCall.function.arguments) {
+            entry.function.arguments += rawCall.function.arguments;
+          }
+        }
+      }
+
       if (onUsage) {
         const usage = extractStreamUsage(json);
         if (usage) onUsage(usage);
@@ -260,7 +435,27 @@ export async function readSSEResponseStream(
 
   processDataLine(buffer);
 
-  return fullText;
+  const toolCalls = [...toolCallsByIndex.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([idx, entry]) => ({
+      ...entry,
+      id: entry.id || `call_${idx + 1}`,
+    }))
+    .filter((entry) => entry.function.name.trim().length > 0);
+
+  return { text: fullText, toolCalls };
+}
+
+/**
+ * Helper to process OpenAI-compatible SSE readable stream
+ */
+export async function readSSEResponseStream(
+  response: Response,
+  onToken: (token: string, fullTextSoFar: string) => void,
+  onUsage?: (usage: StreamUsageInfo) => void
+): Promise<string> {
+  const result = await readSSEChatCompletionStream(response, onToken, onUsage);
+  return result.text;
 }
 
 /**
@@ -274,7 +469,9 @@ export function buildChatSystemPrompt(
   sessionSummary?: string,
   currentEmotion?: string,
   savedMemories?: readonly SavedMemoryItem[],
-  timeContext?: ChatTimeContext
+  timeContext?: ChatTimeContext,
+  recalledHistoryBlock?: string,
+  pastSessionsIndexBlock?: string
 ): string {
   const userName = getUserFormattedName(userProfile);
   let systemPrompt = '';
@@ -300,7 +497,9 @@ export function buildChatSystemPrompt(
     Boolean(timeContext?.hasPriorContext) ||
     hasCustomLore ||
     Boolean(savedMemories && savedMemories.length > 0) ||
-    Boolean(sessionSummary?.trim());
+    Boolean(sessionSummary?.trim()) ||
+    Boolean(recalledHistoryBlock?.trim()) ||
+    Boolean(pastSessionsIndexBlock?.trim());
   const effectiveTimeContext: ChatTimeContext = {
     ...timeContext,
     hasPriorContext,
@@ -391,12 +590,21 @@ User: "I've been working on this all day and feeling quite exhausted."
 Assistant: [relaxed] <ja>お疲れ様です。少し休憩を取って、無理をしないでくださいね。</ja> You've worked hard today. Please take a short break and don't push yourself too hard.`;
   }
 
+  if (pastSessionsIndexBlock?.trim()) {
+    systemPrompt += `\n\n${pastSessionsIndexBlock.trim()}`;
+  }
+
+  if (recalledHistoryBlock?.trim()) {
+    systemPrompt += `\n\n${recalledHistoryBlock.trim()}`;
+  }
+
   return systemPrompt;
 }
 
 /**
  * Universal Streaming Chat Message Sender
  * Works with ANY OpenAI-compatible endpoint (OpenRouter, DeepSeek, Groq, LM Studio, Ollama, etc.)
+ * Supports single-hop native tool calling (`recall_past_chat`) with automatic selector fallback.
  */
 export async function sendStreamingChatMessage(
   messages: ChatMessage[],
@@ -410,7 +618,9 @@ export async function sendStreamingChatMessage(
   currentEmotion?: string,
   lastSummarizedIndex?: number,
   savedMemories?: readonly SavedMemoryItem[],
-  timeContext?: ChatTimeContext
+  timeContext?: ChatTimeContext,
+  recalledHistoryBlock?: string,
+  options?: SendStreamingChatOptions
 ): Promise<void> {
   const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
   const apiKey = (apiConfig.apiKey || '').trim();
@@ -420,84 +630,138 @@ export async function sendStreamingChatMessage(
     throw new Error('API Gateway Error: Base URL or model name is not configured. Please check your AI Settings.');
   }
 
-  const systemPrompt = buildChatSystemPrompt(
-    persona,
-    { ...apiConfig, baseUrl: normalizedBaseUrl, model },
-    userProfile,
-    sessionSummary,
-    currentEmotion,
-    savedMemories,
-    timeContext
-  );
+  const externalSignal = options?.signal;
+  if (externalSignal?.aborted) {
+    return;
+  }
 
-  // Token-based sliding context window: send unsummarized messages starting at `lastSummarizedIndex`
-  // up to the model's history token budget, with tail safety trimming if compaction has not run yet.
   const calibration = getModelCalibration(normalizedBaseUrl, model);
-  const systemPromptTokens = estimateTextTokens(systemPrompt, calibration) + MESSAGE_OVERHEAD_TOKENS;
-  const budget = resolveContextBudgets({
-    apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
-    systemPromptTokens,
-  });
-  const activeSelection = selectActiveMessages(
-    messages,
-    lastSummarizedIndex,
-    budget.historyBudget,
-    calibration
+  const recallOptions = options?.pastConversationRecall;
+  const toolCacheKey = getToolSupportCacheKey(normalizedBaseUrl, model);
+  const canTryTools = Boolean(
+    recallOptions &&
+      recallOptions.indexPromptBlock.trim() &&
+      !recalledHistoryBlock?.trim() &&
+      toolSupportCache.get(toolCacheKey) !== false
   );
-  const estimatedPromptTokens = systemPromptTokens + activeSelection.totalTokens;
 
-  const formattedHistory = activeSelection.messages.map(m => ({
-    role: m.sender === 'user' ? 'user' : 'assistant',
-    content: m.rawText || m.text
-  }));
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) {
+    headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+  }
+  if (normalizedBaseUrl.includes('openrouter.ai')) {
+    headers['HTTP-Referer'] =
+      typeof window !== 'undefined' ? window.location.origin : 'https://viera.app';
+    headers['X-Title'] = 'Viera AI Companion';
+  }
 
-  const systemMessage = {
-    role: 'system',
-    content: systemPrompt
+  const buildRequestContext = (recalledBlock?: string, indexBlock?: string) => {
+    const systemPrompt = buildChatSystemPrompt(
+      persona,
+      { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+      userProfile,
+      sessionSummary,
+      currentEmotion,
+      savedMemories,
+      timeContext,
+      recalledBlock,
+      indexBlock
+    );
+    const systemPromptTokens = estimateTextTokens(systemPrompt, calibration) + MESSAGE_OVERHEAD_TOKENS;
+    const budget = resolveContextBudgets({
+      apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+      systemPromptTokens,
+    });
+    const activeSelection = selectActiveMessages(
+      messages,
+      lastSummarizedIndex,
+      budget.historyBudget,
+      calibration
+    );
+    const estimatedPromptTokens = systemPromptTokens + activeSelection.totalTokens;
+    const formattedHistory = activeSelection.messages.map((m) => ({
+      role: m.sender === 'user' ? 'user' : 'assistant',
+      content: m.rawText || m.text,
+    }));
+    return {
+      systemMessage: { role: 'system', content: systemPrompt },
+      formattedHistory,
+      budget,
+      estimatedPromptTokens,
+    };
   };
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 35000);
-
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json'
-    };
-    if (apiKey) {
-      headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
-    }
-    if (normalizedBaseUrl.includes('openrouter.ai')) {
-      headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://viera.app';
-      headers['X-Title'] = 'Viera AI Companion';
-    }
-
-    const response = await fetch(`${normalizedBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [systemMessage, ...formattedHistory],
-        temperature: 0.7,
-        max_tokens: budget.outputReserveTokens,
-        stream: true
-      }),
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      let errText = '';
-      try {
-        const errJson = await response.json();
-        errText = errJson?.error?.message || response.statusText;
-      } catch {
-        errText = `HTTP status ${response.status} (${response.statusText})`;
+  const fetchChatCompletion = async (
+    payload: Record<string, unknown>
+  ): Promise<
+    | { ok: true; response: Response }
+    | { ok: false; status: number; errText: string }
+  > => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timeoutId);
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
       }
-      throw new Error(`LLM Gateway Error: ${errText}`);
     }
+
+    try {
+      const response = await fetch(`${normalizedBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        let errText = '';
+        try {
+          const errJson = await response.json();
+          errText = errJson?.error?.message || response.statusText;
+        } catch {
+          errText = `HTTP status ${response.status} (${response.statusText})`;
+        }
+        return { ok: false, status: response.status, errText };
+      }
+
+      return { ok: true, response };
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  };
+
+  const runPlainStreaming = async (
+    recalledBlock?: string,
+    onHttpSuccess?: () => void
+  ) => {
+    const { systemMessage, formattedHistory, budget, estimatedPromptTokens } =
+      buildRequestContext(recalledBlock, undefined);
+
+    const res = await fetchChatCompletion({
+      model,
+      messages: [systemMessage, ...formattedHistory],
+      temperature: 0.7,
+      max_tokens: budget.outputReserveTokens,
+      stream: true,
+    });
+    if (!res.ok) {
+      throw new Error(`LLM Gateway Error: ${res.errText}`);
+    }
+
+    onHttpSuccess?.();
 
     let observedPromptTokens: number | undefined;
-    const fullText = await readSSEResponseStream(response, onToken, (usage) => {
+    const streamResult = await readSSEChatCompletionStream(res.response, onToken, (usage) => {
       if (usage.promptTokens !== undefined) {
         observedPromptTokens = usage.promptTokens;
       }
@@ -510,10 +774,172 @@ export async function sendStreamingChatMessage(
         observedPromptTokens
       );
     }
-    const { emotions, actions } = parseResponseText(fullText);
-    onComplete(fullText, emotions, actions);
+    const { emotions, actions } = parseResponseText(streamResult.text);
+    onComplete(streamResult.text, emotions, actions);
+  };
+
+  try {
+    if (canTryTools && recallOptions) {
+      const { systemMessage, formattedHistory, budget, estimatedPromptTokens } =
+        buildRequestContext(undefined, recallOptions.indexPromptBlock);
+
+      const round1 = await fetchChatCompletion({
+        model,
+        messages: [systemMessage, ...formattedHistory],
+        tools: [recallOptions.tool],
+        tool_choice: 'auto',
+        temperature: 0.7,
+        max_tokens: budget.outputReserveTokens,
+        stream: true,
+      });
+
+      if (!round1.ok) {
+        if (isToolRejectionCandidateStatus(round1.status)) {
+          let fallbackBlock = '';
+          if (recallOptions.resolveFallbackBlock) {
+            try {
+              fallbackBlock = await recallOptions.resolveFallbackBlock(externalSignal);
+            } catch {
+              fallbackBlock = '';
+            }
+          }
+          if (externalSignal?.aborted) return;
+          await runPlainStreaming(fallbackBlock || undefined, () => {
+            toolSupportCache.set(toolCacheKey, false);
+          });
+          return;
+        }
+        throw new Error(`LLM Gateway Error: ${round1.errText}`);
+      }
+
+      let observedPromptTokens: number | undefined;
+      const round1Stream = await readSSEChatCompletionStream(round1.response, onToken, (usage) => {
+        if (usage.promptTokens !== undefined) {
+          observedPromptTokens = usage.promptTokens;
+        }
+      });
+
+      if (observedPromptTokens !== undefined) {
+        recordPromptUsageCalibration(
+          normalizedBaseUrl,
+          model,
+          estimatedPromptTokens,
+          observedPromptTokens
+        );
+      }
+
+      if (round1Stream.toolCalls.length === 0) {
+        const { emotions, actions } = parseResponseText(round1Stream.text);
+        onComplete(round1Stream.text, emotions, actions);
+        return;
+      }
+
+      if (externalSignal?.aborted) return;
+
+      // Single-hop local tool execution (<1ms) followed by final streamed reply with `tool_choice: 'none'`.
+      if (round1Stream.text.length > 0) {
+        onToken('', '');
+      }
+
+      const matchingRecallIndices: number[] = [];
+      round1Stream.toolCalls.forEach((tc, idx) => {
+        if (tc.function.name === recallOptions.tool.function.name) {
+          matchingRecallIndices.push(idx);
+        }
+      });
+
+      let primaryRecallResult: { toolResultContent: string; formattedBlock: string } | null = null;
+      if (matchingRecallIndices.length > 0) {
+        const rawRecallArgs = matchingRecallIndices.map(
+          (idx) => round1Stream.toolCalls[idx].function.arguments
+        );
+        const mergedArguments =
+          rawRecallArgs.length === 1
+            ? rawRecallArgs[0]
+            : recallOptions.mergeToolArguments
+              ? recallOptions.mergeToolArguments(rawRecallArgs)
+              : mergeParallelRecallArgumentsFallback(rawRecallArgs);
+        primaryRecallResult = recallOptions.executeTool(mergedArguments);
+      }
+
+      const primaryRecallIndex = matchingRecallIndices[0];
+      const toolMessages = round1Stream.toolCalls.map((tc, idx) => {
+        if (tc.function.name === recallOptions.tool.function.name && primaryRecallResult) {
+          return {
+            role: 'tool',
+            tool_call_id: tc.id,
+            content:
+              idx === primaryRecallIndex
+                ? primaryRecallResult.toolResultContent
+                : 'Merged into the earlier recall_past_chat tool result above. Use those recalled excerpts directly.',
+          };
+        }
+        return {
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: 'Unknown tool. Continue replying naturally in character.',
+        };
+      });
+
+      const round2 = await fetchChatCompletion({
+        model,
+        messages: [
+          systemMessage,
+          ...formattedHistory,
+          {
+            role: 'assistant',
+            content: round1Stream.text || null,
+            tool_calls: round1Stream.toolCalls,
+          },
+          ...toolMessages,
+        ],
+        tools: [recallOptions.tool],
+        tool_choice: 'none',
+        temperature: 0.7,
+        max_tokens: budget.outputReserveTokens,
+        stream: true,
+      });
+
+      if (!round2.ok) {
+        if (isToolRejectionCandidateStatus(round2.status)) {
+          if (externalSignal?.aborted) return;
+          await runPlainStreaming(primaryRecallResult?.formattedBlock || undefined, () => {
+            toolSupportCache.set(toolCacheKey, false);
+          });
+          return;
+        }
+        throw new Error(`LLM Gateway Error: ${round2.errText}`);
+      }
+
+      const round2Stream = await readSSEChatCompletionStream(round2.response, onToken);
+      if (!round2Stream.text.trim() && round2Stream.toolCalls.length > 0) {
+        if (externalSignal?.aborted) return;
+        await runPlainStreaming(primaryRecallResult?.formattedBlock || undefined);
+        return;
+      }
+      const { emotions, actions } = parseResponseText(round2Stream.text);
+      onComplete(round2Stream.text, emotions, actions);
+      return;
+    }
+
+    let effectiveRecalledBlock = recalledHistoryBlock;
+    if (!effectiveRecalledBlock?.trim() && recallOptions?.resolveFallbackBlock) {
+      try {
+        const resolved = await recallOptions.resolveFallbackBlock(externalSignal);
+        if (resolved) {
+          effectiveRecalledBlock = resolved;
+        }
+      } catch {
+        // Fail open: never block chat sending on fallback selector errors.
+      }
+      if (externalSignal?.aborted) return;
+    }
+
+    await runPlainStreaming(effectiveRecalledBlock);
   } catch (err: any) {
-    clearTimeout(timeoutId);
+    if (externalSignal?.aborted) {
+      return;
+    }
     console.error("sendStreamingChatMessage error:", err);
     onError(err);
   }

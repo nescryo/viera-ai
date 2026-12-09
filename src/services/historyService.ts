@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatSession } from '../types';
+import type { ChatMessage, ChatSession, SessionTitleSource } from '../types';
 import type { ChessGameRecord } from './chess/chessSession';
 import { DEFAULT_CHARACTER_PACKAGE } from '../characters/registry';
 
@@ -53,6 +53,7 @@ export function createSession(userId: string, characterId: string = DEFAULT_CHAR
   const newSession: ChatSession = {
     id: Date.now().toString(),
     title: 'New conversation',
+    titleSource: 'default',
     characterId,
     provider,
     createdAt: Date.now(),
@@ -105,11 +106,73 @@ export function updateSessionMessages(
   return updatedSession;
 }
 
-export function updateSessionTitle(userId: string, sessionId: string, newTitle: string): void {
-  if (!userId || !sessionId) return;
+export function updateSessionTitle(
+  userId: string,
+  sessionId: string,
+  newTitle: string,
+  titleSource: SessionTitleSource = 'manual'
+): ChatSession | null {
+  if (!userId || !sessionId) return null;
   const sessions = getSessions(userId);
-  const updated = sessions.map((s) => (s.id === sessionId ? { ...s, title: newTitle, updatedAt: Date.now() } : s));
-  saveSessions(userId, updated);
+  let updatedSession: ChatSession | null = null;
+  const updated = sessions.map((s) => {
+    if (s.id === sessionId) {
+      updatedSession = {
+        ...s,
+        title: newTitle,
+        titleSource,
+        updatedAt: Date.now(),
+      };
+      return updatedSession;
+    }
+    return s;
+  });
+  if (updatedSession) {
+    saveSessions(userId, updated);
+  }
+  return updatedSession;
+}
+
+/**
+ * Applies an LLM-generated session title only if the session has not already been
+ * manually renamed or auto-titled, preventing concurrent manual renames from being overwritten.
+ */
+export function applyAutoSessionTitle(
+  userId: string,
+  sessionId: string,
+  newTitle: string
+): ChatSession | null {
+  if (!userId || !sessionId || !newTitle.trim()) return null;
+  const sessions = getSessions(userId);
+  let updatedSession: ChatSession | null = null;
+  const updated = sessions.map((s) => {
+    if (s.id !== sessionId) return s;
+    if (s.titleSource === 'manual' || s.titleSource === 'auto') {
+      return s;
+    }
+    if (s.titleSource === undefined) {
+      const firstUserText = s.messages.find((m) => m.sender === 'user' && m.text.trim())?.text ?? '';
+      const trimmedCurrent = s.title.trim();
+      const isDefaultTitle =
+        !trimmedCurrent ||
+        trimmedCurrent === 'New conversation' ||
+        (firstUserText.length > 0 && trimmedCurrent === generateAutoTitle(firstUserText));
+      if (!isDefaultTitle) {
+        return s;
+      }
+    }
+    updatedSession = {
+      ...s,
+      title: newTitle.trim(),
+      titleSource: 'auto',
+      updatedAt: Date.now(),
+    };
+    return updatedSession;
+  });
+  if (updatedSession) {
+    saveSessions(userId, updated);
+  }
+  return updatedSession;
 }
 
 export function updateSessionSummary(

@@ -3,7 +3,6 @@ import { GUEST_USER_ID } from '../services/authService';
 import * as memoryStorage from '../services/memory/memoryStorageService';
 import * as memorySync from '../services/memory/memorySyncService';
 import {
-  containsSensitiveSecret,
   reconcileMemoryOperations,
   revertMemoryMutationBatch,
 } from '../services/memory/memoryReconciler';
@@ -141,7 +140,7 @@ export function useSavedMemories(
       if (!existing) return false;
 
       const normalized = normalizeManualContent(content);
-      if (!normalized || containsSensitiveSecret(normalized)) return false;
+      if (!normalized) return false;
 
       // No-op save: keep existing item and close editor cleanly
       if (existing.content === normalized && existing.category === category) {

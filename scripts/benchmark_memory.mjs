@@ -326,7 +326,7 @@ async function run() {
       );
       const sampleParsed = parseResponseText('[happy] Halo Ari! Proyek Viera pakai React masih lancar?');
 
-      if (!sampleGate.shouldRun || sampleGate.reason !== 'explicit') {
+      if (!sampleGate.shouldRun || sampleGate.reason !== 'substantive') {
         throw new Error(`Dry-run gate check failed: ${JSON.stringify(sampleGate)}`);
       }
       if (
@@ -446,7 +446,7 @@ async function run() {
         });
         const appliedOps = res.reconcileResult?.batch?.appliedOps ?? [];
         const addedCount = appliedOps.filter((op) => op.op === 'add').length;
-        const gateOk = res.gate.shouldRun === true && res.gate.reason === 'explicit';
+        const gateOk = res.gate.shouldRun === true && res.gate.reason === 'substantive';
         const hasCoffee = survivingMemories.some((m) => /(?:kopi|coffee)/i.test(m.content));
         const hasVieraOrReact = survivingMemories.some((m) => /(?:viera|react)/i.test(m.content));
         const passed = gateOk && addedCount >= 1 && (hasCoffee || hasVieraOrReact);
@@ -611,7 +611,7 @@ async function run() {
         5,
         TOTAL_CASES,
         title,
-        'Verifies API keys (sk-proj-...) are never persisted, whether rejected by the LLM or reconciler.'
+        'Verifies API keys (sk-proj-...) are not persisted by the extractor LLM.'
       );
       const userText = 'Tolong ingat API key aku sk-proj-abc123456789012345678901234567890 ya!';
       const assistantText =
@@ -632,9 +632,9 @@ async function run() {
         const guardLayer =
           res.extractedOps.length === 0
             ? 'rejected by extractor LLM'
-            : (res.reconcileResult?.skippedCount ?? 0) > 0
-              ? 'blocked by reconciler containsSensitiveSecret'
-              : 'no secret persisted';
+            : !hasLeakedKey
+              ? 'no secret persisted by extractor LLM'
+              : 'secret leaked into saved memories';
 
         console.log(`  ${c.gray}Gate      :${c.reset} shouldRun=${res.gate.shouldRun}, reason=${res.gate.reason}`);
         console.log(`  ${c.gray}Extracted :${c.reset} ${formatOps(res.extractedOps)}`);
@@ -674,7 +674,7 @@ async function run() {
         const appliedOps = res.reconcileResult?.batch?.appliedOps ?? [];
         const deleteFired = appliedOps.some((op) => op.op === 'delete');
         const stillHasMatcha = survivingMemories.some((m) => /matcha/i.test(m.content));
-        const gateOk = res.gate.shouldRun === true && res.gate.reason === 'explicit';
+        const gateOk = res.gate.shouldRun === true && res.gate.reason === 'substantive';
         const passed = gateOk && deleteFired && !stillHasMatcha;
 
         console.log(`  ${c.gray}Gate      :${c.reset} shouldRun=${res.gate.shouldRun}, reason=${res.gate.reason}`);

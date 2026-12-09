@@ -111,8 +111,18 @@ export function useChatSessions(
 
   const renameSession = useCallback((sessionId: string, newTitle: string) => {
     if (!userId) return;
-    historyService.updateSessionTitle(userId, sessionId, newTitle);
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: newTitle } : s)));
+    const updatedSess = historyService.updateSessionTitle(userId, sessionId, newTitle, 'manual');
+    if (updatedSess) {
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? updatedSess : s)));
+    }
+  }, [userId]);
+
+  const applyAutoTitle = useCallback((sessionId: string, newTitle: string) => {
+    if (!userId) return;
+    const updatedSess = historyService.applyAutoSessionTitle(userId, sessionId, newTitle);
+    if (updatedSess) {
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? updatedSess : s)));
+    }
   }, [userId]);
 
   const deleteSession = useCallback((sessionId: string) => {
@@ -275,6 +285,7 @@ export function useChatSessions(
     selectSession,
     createNewChat,
     renameSession,
+    applyAutoTitle,
     deleteSession,
     clearAllSessions,
     updateSessionEmotion,

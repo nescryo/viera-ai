@@ -4,9 +4,12 @@ import { DEFAULT_CHARACTER_PACKAGE } from './characters/registry';
 import {
   buildChatSystemPrompt,
   generateEpisodicMemory,
+  getUserFormattedName,
   normalizeBaseUrl,
   parseResponseText,
+  resetToolSupportCache,
   sendStreamingChatMessage,
+  type StreamingChatRecallOptions,
 } from './services/aiService';
 import {
   MESSAGE_OVERHEAD_TOKENS,
@@ -25,6 +28,20 @@ import { shouldEvaluateTurnForMemory } from './services/memory/memoryGate';
 import { extractSavedMemoryOperations } from './services/memory/memoryExtractor';
 import { summarizeMutationBatch } from './services/memory/memoryReconciler';
 import { resolveLastInteractionTimestamp } from './services/memory/timeContext';
+import {
+  buildPastSessionsIndexPromptBlock,
+  buildRecallPastChatTool,
+  executeRecallPastChatTool,
+  getRecallCandidateSessions,
+  mergeRecallToolArguments,
+  recallPastConversations,
+  resolvePastSessionsIndexTokenCap,
+  resolveRecalledHistoryTokenCap,
+} from './services/memory/chatHistoryRecall';
+import {
+  generateSessionTitle,
+  shouldGenerateSessionTitle,
+} from './services/memory/sessionTitleService';
 
 import { useToasts } from './hooks/useToasts';
 import { useSpeechAudio } from './hooks/useSpeechAudio';
@@ -50,6 +67,8 @@ import { Scene } from './components/live2d/Scene';
 import './App.css';
 
 type ActiveModal = 'settings' | 'history' | 'profile' | 'minigames' | null;
+
+const MAX_AUTO_TITLE_ATTEMPTS = 5;
 
 export function App() {
   useMobileViewport();
@@ -160,12 +179,14 @@ export function App() {
     messages,
     setMessages,
     currentEmotion,
+    setCurrentEmotion,
     syncMessagesToSession,
     appendMessages,
     saveChessGame,
     selectSession,
     createNewChat,
     renameSession,
+    applyAutoTitle,
     deleteSession,
     clearAllSessions,
     updateSessionEmotion,
@@ -194,14 +215,33 @@ export function App() {
     memorySettingsRef.current = memorySettings;
   }, [memorySettings]);
 
-  const activeMemoryContextRef = useRef({ userId: userProfile?.id, characterId: currentPersona.id });
+  const activeMemoryContextRef = useRef({
+    userId: userProfile?.id,
+    characterId: currentPersona.id,
+    sessionId: activeSessionId,
+  });
   useEffect(() => {
-    activeMemoryContextRef.current = { userId: userProfile?.id, characterId: currentPersona.id };
-  }, [userProfile?.id, currentPersona.id]);
+    activeMemoryContextRef.current = {
+      userId: userProfile?.id,
+      characterId: currentPersona.id,
+      sessionId: activeSessionId,
+    };
+  }, [userProfile?.id, currentPersona.id, activeSessionId]);
 
   const [isLoading, setIsLoading] = useState(false);
   const compactingSessionsRef = useRef<Set<string>>(new Set());
   const extractingMemoriesRef = useRef<Set<string>>(new Set());
+  const titlingSessionsRef = useRef<Set<string>>(new Set());
+  const titleAttemptsRef = useRef<Map<string, number>>(new Map());
+  const activeRequestIdRef = useRef(0);
+  const chatAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    activeRequestIdRef.current += 1;
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    setIsLoading(false);
+  }, [userProfile?.id, currentPersona.id, activeSessionId]);
 
   // 6. Global Keyboard Shortcuts (Esc to close active modal, Ctrl+K / Cmd+K for conversations)
   useEffect(() => {
@@ -224,6 +264,7 @@ export function App() {
 
   // 7. Configuration & Authentication Handlers
   const handleSaveConfig = (newConfig: ApiConfig) => {
+    resetToolSupportCache();
     setApiConfig(newConfig);
     localStorage.setItem('viera_api_config', JSON.stringify(newConfig));
     addToast('success', 'Configuration Saved', 'AI model and voice synthesis preferences updated successfully.');
@@ -254,9 +295,13 @@ export function App() {
   // 8. Streaming Chat Execution
   const executeStreamingChat = (contextMessages: ChatMessage[]) => {
     setIsLoading(true);
+    const requestId = ++activeRequestIdRef.current;
+    chatAbortRef.current?.abort();
+    const requestAbortController = new AbortController();
+    chatAbortRef.current = requestAbortController;
 
     const aiMsgId = (Date.now() + 1).toString();
-    const placeholderAiMsg: ChatMessage = {
+    const streamingMsgBase: ChatMessage = {
       id: aiMsgId,
       sender: 'ai',
       characterId: currentPersona.id,
@@ -282,13 +327,15 @@ export function App() {
     );
     const chatTimeContext = { now: requestNow, lastInteractionAt };
 
-    const messagesWithPlaceholder = [...contextMessages, placeholderAiMsg];
-    syncMessagesToSession(messagesWithPlaceholder);
+    // Persist only the user's messages before streaming starts so aborting or switching
+    // sessions mid-flight never leaves an orphaned empty AI placeholder in storage.
+    syncMessagesToSession(contextMessages);
 
     let updateFrameId: number | null = null;
     let latestText = '';
 
     const targetSessionId = activeSessionId;
+    const targetCharacterId = currentPersona.id;
     const currentSession =
       (userProfile && targetSessionId ? getSession(userProfile.id, targetSessionId) : null) ||
       sessions.find((s) => s.id === targetSessionId);
@@ -297,36 +344,135 @@ export function App() {
     const sessionEmotion = currentSession?.currentEmotion || currentEmotion;
     const activeSavedMemories = memorySettings.referenceSavedMemories ? savedMemories : undefined;
 
-    sendStreamingChatMessage(
+    // LLM-native past conversation recall: compact title catalog + single-hop `recall_past_chat` tool,
+    // with automatic zero-regex selector fallback for endpoints/models without tool-calling support.
+    let pastConversationRecall: StreamingChatRecallOptions | undefined;
+    const latestUserMsgForRecall = [...contextMessages].reverse().find((m) => m.sender === 'user');
+    if (
+      memorySettingsRef.current.referenceChatHistory &&
+      latestUserMsgForRecall?.text.trim()
+    ) {
+      const candidates = getRecallCandidateSessions(
+        sessionsBeforeSend,
+        targetCharacterId,
+        targetSessionId
+      );
+      if (candidates.length > 0) {
+        const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
+        const model = (apiConfig.model || '').trim();
+        const calibration =
+          normalizedBaseUrl && model ? getModelCalibration(normalizedBaseUrl, model) : 1;
+        const budget = resolveContextBudgets({
+          apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+          systemPromptTokens: 0,
+        });
+        const indexMaxTokens = resolvePastSessionsIndexTokenCap(budget.totalBudget);
+        const recallMaxTokens = resolveRecalledHistoryTokenCap(budget.totalBudget);
+        const formattedUserName = getUserFormattedName(userProfile);
+        const hasCustomLore = Boolean(currentPersona.customLore?.trim());
+        const catalog = buildPastSessionsIndexPromptBlock({
+          candidates,
+          userName: formattedUserName,
+          maxTokens: indexMaxTokens,
+          calibration,
+          now: requestNow,
+        });
+
+        if (catalog.block) {
+          pastConversationRecall = {
+            indexPromptBlock: catalog.block,
+            tool: buildRecallPastChatTool(),
+            executeTool: (rawArguments) =>
+              executeRecallPastChatTool({
+                rawArguments,
+                index: catalog.index,
+                candidates,
+                userText: latestUserMsgForRecall.text,
+                userName: formattedUserName,
+                personaName: currentPersona.name,
+                maxTokens: recallMaxTokens,
+                calibration,
+                now: requestNow,
+                hasCustomLore,
+              }),
+            mergeToolArguments: (rawArgumentsList) =>
+              mergeRecallToolArguments(
+                rawArgumentsList,
+                catalog.index.shortIdToRealId,
+                catalog.index.realIdToShortId
+              ),
+            resolveFallbackBlock: async (signal) => {
+              if (!memorySettingsRef.current.referenceChatHistory) return '';
+              const recallResult = await recallPastConversations({
+                userText: latestUserMsgForRecall.text,
+                sessions: sessionsBeforeSend,
+                characterId: targetCharacterId,
+                activeSessionId: targetSessionId,
+                apiConfig,
+                persona: currentPersona,
+                userName: formattedUserName,
+                maxTokens: recallMaxTokens,
+                recentMessages: priorMessages.slice(-4),
+                calibration,
+                now: requestNow,
+                hasCustomLore,
+                signal,
+              });
+              return recallResult.block;
+            },
+          };
+        }
+      }
+    }
+
+    const releaseAbortController = () => {
+      if (chatAbortRef.current === requestAbortController) {
+        chatAbortRef.current = null;
+      }
+    };
+
+    const removeLivePlaceholder = () => {
+      setMessages((prev) => prev.filter((msg) => msg.id !== aiMsgId));
+    };
+
+    void sendStreamingChatMessage(
       contextMessages,
       currentPersona,
       apiConfig,
       (_token, fullTextSoFar) => {
+        if (activeRequestIdRef.current !== requestId) return;
         latestText = fullTextSoFar;
-        const { emotions } = parseResponseText(fullTextSoFar);
-
-        if (emotions.length > 0) {
-          const activeEmotion = emotions[emotions.length - 1];
-          updateSessionEmotion(activeEmotion);
+        if (fullTextSoFar) {
+          const { emotions } = parseResponseText(fullTextSoFar);
+          if (emotions.length > 0) {
+            const activeEmotion = emotions[emotions.length - 1];
+            setCurrentEmotion(activeEmotion);
+          }
+        } else {
+          setCurrentEmotion(sessionEmotion);
         }
 
         if (!updateFrameId) {
           updateFrameId = requestAnimationFrame(() => {
             updateFrameId = null;
+            if (activeRequestIdRef.current !== requestId) return;
+            if (!latestText) {
+              setMessages((prev) => prev.filter((msg) => msg.id !== aiMsgId));
+              return;
+            }
             const parsed = parseResponseText(latestText);
+            const liveMsg: ChatMessage = {
+              ...streamingMsgBase,
+              text: parsed.cleanText,
+              originalText: parsed.cleanText,
+              jaText: parsed.jaText,
+              emotions: parsed.emotions,
+              actions: parsed.actions,
+            };
             setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === aiMsgId
-                  ? {
-                      ...msg,
-                      text: parsed.cleanText,
-                      originalText: parsed.cleanText,
-                      jaText: parsed.jaText,
-                      emotions: parsed.emotions,
-                      actions: parsed.actions
-                    }
-                  : msg
-              )
+              prev.some((msg) => msg.id === aiMsgId)
+                ? prev.map((msg) => (msg.id === aiMsgId ? liveMsg : msg))
+                : [...prev, liveMsg]
             );
           });
         }
@@ -336,7 +482,15 @@ export function App() {
           cancelAnimationFrame(updateFrameId);
           updateFrameId = null;
         }
+        releaseAbortController();
+        if (activeRequestIdRef.current !== requestId) return;
         setIsLoading(false);
+        if (!fullText.trim()) {
+          removeLivePlaceholder();
+          setCurrentEmotion(sessionEmotion);
+          addToast('warning', 'Empty Response', 'The AI returned an empty response. Please try again.');
+          return;
+        }
         const { emotions, actions, cleanText, jaText } = parseResponseText(fullText);
         let finalEmotion = currentEmotion;
         if (emotions.length > 0) {
@@ -358,11 +512,43 @@ export function App() {
           createdAt: Date.now()
         };
 
-        const next = messagesWithPlaceholder.map((msg) => (msg.id === aiMsgId ? finalMsg : msg));
+        const next = [...contextMessages, finalMsg];
         syncMessagesToSession(next);
 
         soundService.playReceive();
         speakMessage(finalMsg, currentPersona, apiConfig);
+
+        // Silent background descriptive auto-title (LLM self-gates via `NONE`, capped per session)
+        const titleAttempts = targetSessionId
+          ? (titleAttemptsRef.current.get(targetSessionId) ?? 0)
+          : MAX_AUTO_TITLE_ATTEMPTS;
+        if (
+          userProfile &&
+          targetSessionId &&
+          titleAttempts < MAX_AUTO_TITLE_ATTEMPTS &&
+          !titlingSessionsRef.current.has(targetSessionId)
+        ) {
+          const sessionForTitle = getSession(userProfile.id, targetSessionId);
+          if (sessionForTitle && shouldGenerateSessionTitle(sessionForTitle, next)) {
+            const titleUserId = userProfile.id;
+            titlingSessionsRef.current.add(targetSessionId);
+            titleAttemptsRef.current.set(targetSessionId, titleAttempts + 1);
+            void generateSessionTitle({
+              messages: next,
+              persona: currentPersona,
+              apiConfig,
+              userProfile,
+            })
+              .then((generatedTitle) => {
+                if (!generatedTitle) return;
+                if (activeMemoryContextRef.current.userId !== titleUserId) return;
+                applyAutoTitle(targetSessionId, generatedTitle);
+              })
+              .finally(() => {
+                titlingSessionsRef.current.delete(targetSessionId);
+              });
+          }
+        }
 
         // Silent background rolling compaction (token-based)
         if (userProfile && targetSessionId && !compactingSessionsRef.current.has(targetSessionId)) {
@@ -498,6 +684,10 @@ export function App() {
           cancelAnimationFrame(updateFrameId);
           updateFrameId = null;
         }
+        releaseAbortController();
+        if (activeRequestIdRef.current !== requestId) return;
+        removeLivePlaceholder();
+        setCurrentEmotion(sessionEmotion);
         console.error("Streaming error:", err);
         setIsLoading(false);
         addToast('error', 'AI Gateway Error', 'Failed to retrieve response from AI engine. Please verify your connection or API key.');
@@ -507,8 +697,25 @@ export function App() {
       sessionEmotion,
       lastSummarizedIndex,
       activeSavedMemories,
-      chatTimeContext
-    );
+      chatTimeContext,
+      undefined,
+      {
+        pastConversationRecall,
+        signal: requestAbortController.signal,
+      }
+    ).catch((err: unknown) => {
+      if (updateFrameId) {
+        cancelAnimationFrame(updateFrameId);
+        updateFrameId = null;
+      }
+      releaseAbortController();
+      if (activeRequestIdRef.current !== requestId) return;
+      removeLivePlaceholder();
+      setCurrentEmotion(sessionEmotion);
+      console.error('Streaming startup error:', err);
+      setIsLoading(false);
+      addToast('error', 'AI Gateway Error', err instanceof Error ? err.message : 'Failed to start AI chat request.');
+    });
   };
 
   const handleSendMessage = (text: string) => {

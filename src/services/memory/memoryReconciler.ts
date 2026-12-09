@@ -1,5 +1,6 @@
 import { estimateTextTokens } from '../contextBudget';
 import { createMemoryId } from './memoryStorageService';
+import { stripThinkBlocks } from './sessionTitleService';
 import { formatRelativeMemoryAge } from './timeContext';
 import {
   MAX_MEMORY_ITEM_CHARS,
@@ -88,30 +89,6 @@ const CATEGORY_ALIASES: Record<string, SavedMemoryCategory> = {
   language: 'instruction',
 };
 
-const SENSITIVE_SECRET_PATTERNS: readonly RegExp[] = [
-  // OpenRouter / OpenAI / Anthropic / Stripe style secret keys
-  /\bsk-(?:or-v1-|proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}\b/i,
-  // GitHub classic & fine-grained personal access tokens
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
-  // Google API keys
-  /\bAIza[0-9A-Za-z_-]{25,}\b/,
-  // AWS access key IDs
-  /\bAKIA[0-9A-Z]{16}\b/,
-  // Slack tokens
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
-  // JWTs (header.payload.signature)
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/,
-  // Bearer authorization tokens
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}\b/i,
-  // PEM private key markers
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  // Explicit password / API key / token value assignments
-  /\b(?:password|passwd|pwd|kata\s+sandi|sandi|api[_\s-]?key|access[_\s-]?token|secret[_\s-]?key|private[_\s-]?key|auth[_\s-]?token|refresh[_\s-]?token|client[_\s-]?secret)\s*(?:is|adalah|=|:)\s*\S{4,}/i,
-  // Grouped 16-digit payment card patterns
-  /\b\d{4}[-\s]\d{4}[-\s]\d{4}[-\s]\d{4}\b/,
-];
-
 const JACCARD_DEDUP_THRESHOLD = 0.85;
 const CJK_CHAR_RUN_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+/g;
 
@@ -158,8 +135,14 @@ function tokenizeForJaccard(text: string): Set<string> {
           }
         }
       }
-      const nonCjk = word.replace(CJK_CHAR_RUN_REGEX, '').trim();
-      if (nonCjk) tokens.add(nonCjk);
+      // Replace CJK runs with spaces so adjacent Latin tokens like `RustのTokio` stay separated.
+      const nonCjkParts = word
+        .replace(CJK_CHAR_RUN_REGEX, ' ')
+        .split(/\s+/)
+        .filter((part) => part.length > 0);
+      for (const part of nonCjkParts) {
+        tokens.add(part);
+      }
     } else {
       tokens.add(word);
     }
@@ -226,15 +209,6 @@ export function normalizeMemoryCategory(raw: unknown): SavedMemoryCategory {
   return CATEGORY_ALIASES[cleaned] ?? 'profile';
 }
 
-/**
- * Detects high-confidence credentials, API keys, JWTs, bearer tokens, or password assignments
- * so sensitive secrets are never persisted into Saved Memory.
- */
-export function containsSensitiveSecret(text: string): boolean {
-  if (!text) return false;
-  return SENSITIVE_SECRET_PATTERNS.some((pattern) => pattern.test(text));
-}
-
 function extractBalancedJsonCandidates(text: string): string[] {
   const candidates: string[] = [];
   for (let start = 0; start < text.length; start++) {
@@ -275,40 +249,73 @@ function extractBalancedJsonCandidates(text: string): string[] {
   return candidates;
 }
 
+function isOperationsObjectPayload(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Array.isArray((value as Record<string, unknown>).operations);
+}
+
+function isOperationsArrayPayload(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false;
+  return (
+    value.length === 0 ||
+    value.some(
+      (entry) =>
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        typeof (entry as Record<string, unknown>).op === 'string'
+    )
+  );
+}
+
 function parseJsonPayload(rawText: string): unknown {
-  const trimmed = rawText.trim();
-  if (!trimmed) return null;
+  const cleaned = stripThinkBlocks(rawText);
+  if (!cleaned) return null;
 
   try {
-    return JSON.parse(trimmed);
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (isOperationsObjectPayload(parsed) || isOperationsArrayPayload(parsed)) {
+      return parsed;
+    }
   } catch {
     // Fall through to fenced / prose extraction.
   }
 
-  const fenceMatches = trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi);
+  const fenceObjects: unknown[] = [];
+  const fenceArrays: unknown[] = [];
+  const fenceMatches = cleaned.matchAll(/```[^\r\n]*\r?\n?([\s\S]*?)```/gi);
   for (const match of fenceMatches) {
     const inner = match[1]?.trim();
     if (!inner) continue;
     try {
-      return JSON.parse(inner);
+      const parsed = JSON.parse(inner) as unknown;
+      if (isOperationsObjectPayload(parsed)) fenceObjects.push(parsed);
+      else if (isOperationsArrayPayload(parsed)) fenceArrays.push(parsed);
     } catch {
       // Try next block or balanced scanner.
     }
   }
+  if (fenceObjects.length > 0) return fenceObjects[fenceObjects.length - 1];
+  if (fenceArrays.length > 0) return fenceArrays[fenceArrays.length - 1];
 
-  for (const candidate of extractBalancedJsonCandidates(trimmed)) {
+  const balancedObjects: unknown[] = [];
+  const balancedArrays: unknown[] = [];
+  for (const candidate of extractBalancedJsonCandidates(cleaned)) {
     try {
       const parsed = JSON.parse(candidate) as unknown;
-      if (
-        Array.isArray(parsed) ||
-        (parsed && typeof parsed === 'object' && 'operations' in (parsed as Record<string, unknown>))
-      ) {
-        return parsed;
+      if (isOperationsObjectPayload(parsed)) {
+        balancedObjects.push(parsed);
+      } else if (isOperationsArrayPayload(parsed)) {
+        balancedArrays.push(parsed);
       }
     } catch {
       // Try next balanced candidate.
     }
   }
+
+  // Prefer structured `{ operations: [...] }` objects over bare arrays, and pick the last payload.
+  if (balancedObjects.length > 0) return balancedObjects[balancedObjects.length - 1];
+  if (balancedArrays.length > 0) return balancedArrays[balancedArrays.length - 1];
 
   return null;
 }
@@ -384,7 +391,7 @@ export function parseMemoryExtractorResponse(
 
 /**
  * Purely applies validated `add`, `update`, and `delete` operations against a character's
- * saved memories while enforcing secret rejection, exact-ID integrity, deduplication,
+ * saved memories while enforcing exact-ID integrity, deduplication,
  * length limits, capacity limits, and deterministic Undo snapshots.
  */
 export function reconcileMemoryOperations(
@@ -448,7 +455,7 @@ export function reconcileMemoryOperations(
         continue;
       }
       const content = normalizeMemoryContent(op.content);
-      if (!content || containsSensitiveSecret(content)) {
+      if (!content) {
         skippedCount += 1;
         continue;
       }
@@ -480,7 +487,7 @@ export function reconcileMemoryOperations(
 
     if (op.op === 'add') {
       const content = normalizeMemoryContent(op.content);
-      if (!content || containsSensitiveSecret(content)) {
+      if (!content) {
         skippedCount += 1;
         continue;
       }

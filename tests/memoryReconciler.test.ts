@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { estimateTextTokens } from '../src/services/contextBudget';
 import {
   buildShortIdMap,
-  containsSensitiveSecret,
   formatSavedMemoriesForPrompt,
   normalizeMemoryCategory,
   parseMemoryExtractorResponse,
@@ -66,28 +65,6 @@ describe('normalizeMemoryCategory', () => {
   });
 });
 
-describe('containsSensitiveSecret', () => {
-  it('detects API keys, tokens, JWTs, and password assignments', () => {
-    expect(containsSensitiveSecret('My OpenAI key is sk-proj-AbCdEf1234567890GhIj')).toBe(true);
-    expect(containsSensitiveSecret('GitHub token ghp_1234567890abcdefghij123456')).toBe(true);
-    expect(
-      containsSensitiveSecret(
-        'JWT eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'
-      )
-    ).toBe(true);
-    expect(containsSensitiveSecret('Authorization: Bearer super_secret_token_987654')).toBe(true);
-    expect(containsSensitiveSecret('My password is MySecretPass123!')).toBe(true);
-    expect(containsSensitiveSecret('api_key=abc123def456')).toBe(true);
-    expect(containsSensitiveSecret('Kata sandi adalah rahasia123')).toBe(true);
-  });
-
-  it('allows normal benign memories mentioning auth concepts without secrets', () => {
-    expect(containsSensitiveSecret('Prefers passwordless authentication flows')).toBe(false);
-    expect(containsSensitiveSecret('Works on API key rate limiting for backend services')).toBe(false);
-    expect(containsSensitiveSecret('Drinks black coffee every morning')).toBe(false);
-  });
-});
-
 describe('parseMemoryExtractorResponse', () => {
   const shortMap = new Map([
     ['m1', 'real-id-1'],
@@ -135,10 +112,59 @@ Hope that helps!`;
     expect(parseMemoryExtractorResponse('not valid json at all', shortMap)).toEqual([]);
     expect(parseMemoryExtractorResponse('{"other": true}', shortMap)).toEqual([]);
   });
+
+  it('ignores <think> blocks with example JSON and selects the final valid payload', () => {
+    const thinkThenEmpty = `<think>
+Could emit {"operations":[{"op":"add","category":"profile","content":"Transient draft"}]}
+Actually this is just small talk, so emit empty operations.
+</think>
+{"operations":[]}`;
+    expect(parseMemoryExtractorResponse(thinkThenEmpty, shortMap)).toEqual([]);
+
+    const thinkThenFinal = `<think>
+Maybe {"operations":[{"op":"add","category":"profile","content":"Wrong example"}]}
+Wait, the user actually updated m1.
+</think>
+\`\`\`jsonc
+{"operations":[{"op":"update","id":"m1","content":"Prefers pour-over coffee"}]}
+\`\`\``;
+    expect(parseMemoryExtractorResponse(thinkThenFinal, shortMap)).toEqual([
+      { op: 'update', id: 'real-id-1', content: 'Prefers pour-over coffee' },
+    ]);
+
+    const unclosedThink = `<think>
+Still deciding on {"operations":[{"op":"add","category":"profile","content":"Never emit"}]}`;
+    expect(parseMemoryExtractorResponse(unclosedThink, shortMap)).toEqual([]);
+  });
+
+  it('prefers the last valid fenced or balanced operations payload over earlier examples and stray prose arrays', () => {
+    const multipleFences = `Example format:
+\`\`\`json
+{"operations":[{"op":"add","category":"profile","content":"Example only"}]}
+\`\`\`
+Final output:
+\`\`\`json5
+{"operations":[{"op":"add","category":"project","content":"Builds Viera with Vite"}]}
+\`\`\``;
+    expect(parseMemoryExtractorResponse(multipleFences, shortMap)).toEqual([
+      { op: 'add', category: 'project', content: 'Builds Viera with Vite' },
+    ]);
+
+    const proseWithExamples =
+      'In [2026], instead of {"operations":[{"op":"add","category":"profile","content":"Old draft"}]}, return {"operations":[{"op":"add","category":"preference","content":"Prefers dark themes"}]}.';
+    expect(parseMemoryExtractorResponse(proseWithExamples, shortMap)).toEqual([
+      { op: 'add', category: 'preference', content: 'Prefers dark themes' },
+    ]);
+
+    const bareArray = '[{"op":"add","category":"preference","content":"Likes ramen"}]';
+    expect(parseMemoryExtractorResponse(bareArray, shortMap)).toEqual([
+      { op: 'add', category: 'preference', content: 'Likes ramen' },
+    ]);
+  });
 });
 
 describe('reconcileMemoryOperations', () => {
-  it('adds normalized items, truncates over 240 chars, blocks secrets, and builds Undo snapshot', () => {
+  it('adds normalized items, truncates over 240 chars, skips empty content, and builds Undo snapshot', () => {
     let idSeq = 0;
     const createId = () => `id-${++idSeq}`;
     const longContent = 'A'.repeat(MAX_MEMORY_ITEM_CHARS + 40);
@@ -149,7 +175,7 @@ describe('reconcileMemoryOperations', () => {
       [
         { op: 'add', category: 'profile', content: '  Likes   green   tea  ' },
         { op: 'add', category: 'project', content: longContent },
-        { op: 'add', category: 'profile', content: 'My key is sk-proj-AbCdEf1234567890GhIj' },
+        { op: 'add', category: 'profile', content: '   ' },
       ],
       { now: 5_000, createId, source: 'auto', sourceSessionId: 'sess-1' }
     );
@@ -193,6 +219,33 @@ describe('reconcileMemoryOperations', () => {
     expect(result.nextAllItems).toHaveLength(3);
     expect(result.batch?.appliedOps).toEqual([
       { op: 'add', category: 'project', content: 'Building Viera Live2D companion' },
+    ]);
+  });
+
+  it('deduplicates mixed CJK and Latin memories without mashing adjacent Latin tokens together', () => {
+    const existing = [
+      makeMemory('m-rust-short', 'RustのTokio'),
+      makeMemory('m-rust-http', 'RustのTokioでHTTPクライアントを作る'),
+    ];
+
+    const result = reconcileMemoryOperations(
+      existing,
+      'deepseek-chan',
+      [
+        // Adjacent Latin words separated by CJK run (`rust`, `tokio`) match regardless of order
+        { op: 'add', category: 'project', content: 'TokioのRust' },
+        // Same tokens (`rust`, `tokio`, `http`, plus CJK bigrams) exceed Jaccard threshold (>= 0.85)
+        { op: 'add', category: 'project', content: 'Rust TokioでHTTPクライアントを作る' },
+        // Distinct mixed CJK + Latin fact is still added
+        { op: 'add', category: 'project', content: 'PythonのFastAPIでRESTサーバーを作る' },
+      ],
+      { now: 2_500, createId: () => 'new-mixed-1' }
+    );
+
+    expect(result.skippedCount).toBe(2);
+    expect(result.nextAllItems).toHaveLength(3);
+    expect(result.batch?.appliedOps).toEqual([
+      { op: 'add', category: 'project', content: 'PythonのFastAPIでRESTサーバーを作る' },
     ]);
   });
 

@@ -2,104 +2,39 @@ import { describe, expect, it } from 'vitest';
 import { shouldEvaluateTurnForMemory } from '../src/services/memory/memoryGate';
 
 describe('shouldEvaluateTurnForMemory', () => {
-  describe('explicit cues (ID / EN / JA)', () => {
-    it('triggers immediately on Indonesian explicit remember/forget/rename cues', () => {
-      expect(shouldEvaluateTurnForMemory({ userText: 'Ingat ya aku alergi udang' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Jangan lupa panggil aku Raka' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Catat: aku lebih suka bahasa Indonesia' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Lupakan soal game itu' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Tolong hapus memori tentang kopi' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-    });
+  describe('structural skipping', () => {
+    it('skips empty and whitespace-only user messages', () => {
+      const emptyCases = ['', '   ', '\n\t  '];
+      for (const userText of emptyCases) {
+        expect(shouldEvaluateTurnForMemory({ userText })).toEqual({
+          shouldRun: false,
+          reason: 'skip',
+        });
+      }
 
-    it('triggers immediately on English explicit cues', () => {
-      expect(shouldEvaluateTurnForMemory({ userText: 'Remember that I prefer dark mode' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: "Don't forget my cat's name is Mochi" })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Call me Kai' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Forget that I use Windows' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Keep in mind I am vegetarian' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Actually I moved to Tokyo' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-    });
-
-    it('triggers immediately on Japanese explicit cues', () => {
-      expect(shouldEvaluateTurnForMemory({ userText: '猫が好きって覚えておいて' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'さっきの話は忘れて' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'レンって呼んで' })).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
-      });
-    });
-
-    it('triggers when an explicit cue appears in recentUncheckedUserTexts', () => {
       expect(
         shouldEvaluateTurnForMemory({
-          userText: 'oke',
-          recentUncheckedUserTexts: ['Panggil aku Dino'],
+          userText: '   ',
+          assistantText: 'Halo! Ada yang bisa kubantu hari ini?',
         })
       ).toEqual({
-        shouldRun: true,
-        reason: 'explicit',
+        shouldRun: false,
+        reason: 'skip',
       });
     });
-  });
 
-  describe('phatic and short-turn skipping', () => {
-    it('skips empty, punctuation-only, and purely phatic utterances', () => {
-      const phaticCases = [
-        '',
-        '   ',
+    it('skips punctuation-only, symbol-only, and emoji-only messages', () => {
+      const structuralSkipCases = [
         '???',
-        'ok',
-        'oke!',
-        'haha',
-        'wkwkwkwk',
-        'hahahahahahahahahahahahahaha',
-        'makasih',
-        'terima kasih banyak!',
-        'thanks!',
-        'hello',
-        'おはよう',
-        'ありがとう',
+        '...',
+        '!?!?',
+        '... — !?',
+        '😀',
+        '😂😂😂',
+        '👍 🔥 🎉',
+        '✨!?',
       ];
-      for (const userText of phaticCases) {
+      for (const userText of structuralSkipCases) {
         expect(shouldEvaluateTurnForMemory({ userText })).toEqual({
           shouldRun: false,
           reason: 'skip',
@@ -107,50 +42,108 @@ describe('shouldEvaluateTurnForMemory', () => {
       }
     });
 
-    it('skips short non-personal utterances under 20 characters', () => {
-      expect(shouldEvaluateTurnForMemory({ userText: 'What time is it?' })).toEqual({
-        shouldRun: false,
-        reason: 'skip',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'Coba cek lagi' })).toEqual({
+    it('skips when both userText and recentUncheckedUserTexts are empty or punctuation/emoji-only', () => {
+      expect(
+        shouldEvaluateTurnForMemory({
+          userText: '???',
+          recentUncheckedUserTexts: ['', '   ', '😂😂', '...'],
+        })
+      ).toEqual({
         shouldRun: false,
         reason: 'skip',
       });
     });
   });
 
-  describe('substantive turns', () => {
-    it('runs on short turns when personal or preference cues are present', () => {
-      expect(shouldEvaluateTurnForMemory({ userText: 'Aku suka kopi' })).toEqual({
-        shouldRun: true,
-        reason: 'substantive',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: 'I like matcha' })).toEqual({
-        shouldRun: true,
-        reason: 'substantive',
-      });
-      expect(shouldEvaluateTurnForMemory({ userText: '私は猫が好き' })).toEqual({
-        shouldRun: true,
-        reason: 'substantive',
-      });
+  describe('LLM self-gating delegation', () => {
+    it('runs on short durable facts in any language without keyword regexes', () => {
+      const shortFactCases = [
+        'Ultahku 9 Des',
+        'Pindah Bandung',
+        'Call me Kai',
+        '私は猫が好き',
+        'Bisa Rust',
+        'Ingat ya aku alergi udang',
+        'Lupakan soal game itu',
+        '猫が好きって覚えておいて',
+        'レンって呼んで',
+      ];
+      for (const userText of shortFactCases) {
+        expect(shouldEvaluateTurnForMemory({ userText })).toEqual({
+          shouldRun: true,
+          reason: 'substantive',
+        });
+      }
     });
 
-    it('runs on longer substantive messages', () => {
+    it('runs on ordinary and phatic turns so the extractor LLM self-gates', () => {
+      const ordinaryTurnCases = [
+        'Oke',
+        'What time is it?',
+        'Halo',
+        'haha',
+        'wkwkwkwk',
+        'makasih',
+        'thanks!',
+        'おはよう',
+        'ありがとう',
+        'Coba cek lagi',
+      ];
+      for (const userText of ordinaryTurnCases) {
+        expect(shouldEvaluateTurnForMemory({ userText })).toEqual({
+          shouldRun: true,
+          reason: 'substantive',
+        });
+      }
+    });
+
+    it('runs on text mixed with emojis or punctuation and on numeric facts', () => {
+      const mixedCases = ['ok 👍', 'Bisa Rust!', '42'];
+      for (const userText of mixedCases) {
+        expect(shouldEvaluateTurnForMemory({ userText })).toEqual({
+          shouldRun: true,
+          reason: 'substantive',
+        });
+      }
+    });
+  });
+
+  describe('recentUncheckedUserTexts handling', () => {
+    it('runs when current userText is empty or emoji-only but an unchecked turn has real text', () => {
       expect(
         shouldEvaluateTurnForMemory({
-          userText: 'Today we finished deploying the new TypeScript service for our team.',
+          userText: '',
+          recentUncheckedUserTexts: ['Ultahku 9 Des'],
         })
       ).toEqual({
         shouldRun: true,
         reason: 'substantive',
       });
-    });
 
-    it('combines recentUncheckedUserTexts to detect substantive context', () => {
       expect(
         shouldEvaluateTurnForMemory({
-          userText: 'about twelve years',
-          recentUncheckedUserTexts: ['been playing piano'],
+          userText: '   ',
+          recentUncheckedUserTexts: ['???', 'Pindah Bandung'],
+        })
+      ).toEqual({
+        shouldRun: true,
+        reason: 'substantive',
+      });
+
+      expect(
+        shouldEvaluateTurnForMemory({
+          userText: '😂😂😂',
+          recentUncheckedUserTexts: ['Call me Kai'],
+        })
+      ).toEqual({
+        shouldRun: true,
+        reason: 'substantive',
+      });
+
+      expect(
+        shouldEvaluateTurnForMemory({
+          userText: '👍',
+          recentUncheckedUserTexts: ['', '   ', '私は猫が好き'],
         })
       ).toEqual({
         shouldRun: true,
