@@ -8,6 +8,7 @@ import {
   normalizeBaseUrl,
   parseResponseText,
   sendStreamingChatMessage,
+  type StreamingChatRecallOptions,
 } from './services/aiService';
 import {
   MESSAGE_OVERHEAD_TOKENS,
@@ -27,7 +28,12 @@ import { extractSavedMemoryOperations } from './services/memory/memoryExtractor'
 import { summarizeMutationBatch } from './services/memory/memoryReconciler';
 import { resolveLastInteractionTimestamp } from './services/memory/timeContext';
 import {
+  buildPastSessionsIndexPromptBlock,
+  buildRecallPastChatTool,
+  executeRecallPastChatTool,
+  getRecallCandidateSessions,
   recallPastConversations,
+  resolvePastSessionsIndexTokenCap,
   resolveRecalledHistoryTokenCap,
 } from './services/memory/chatHistoryRecall';
 import {
@@ -59,6 +65,8 @@ import { Scene } from './components/live2d/Scene';
 import './App.css';
 
 type ActiveModal = 'settings' | 'history' | 'profile' | 'minigames' | null;
+
+const MAX_AUTO_TITLE_ATTEMPTS = 5;
 
 export function App() {
   useMobileViewport();
@@ -221,12 +229,15 @@ export function App() {
   const compactingSessionsRef = useRef<Set<string>>(new Set());
   const extractingMemoriesRef = useRef<Set<string>>(new Set());
   const titlingSessionsRef = useRef<Set<string>>(new Set());
+  const titleAttemptsRef = useRef<Map<string, number>>(new Map());
   const activeRequestIdRef = useRef(0);
-  const recallAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    recallAbortRef.current?.abort();
-    recallAbortRef.current = null;
+    activeRequestIdRef.current += 1;
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    setIsLoading(false);
   }, [userProfile?.id, currentPersona.id, activeSessionId]);
 
   // 6. Global Keyboard Shortcuts (Esc to close active modal, Ctrl+K / Cmd+K for conversations)
@@ -278,14 +289,15 @@ export function App() {
   };
 
   // 8. Streaming Chat Execution
-  const executeStreamingChat = async (contextMessages: ChatMessage[]) => {
+  const executeStreamingChat = (contextMessages: ChatMessage[]) => {
     setIsLoading(true);
     const requestId = ++activeRequestIdRef.current;
-    recallAbortRef.current?.abort();
-    recallAbortRef.current = null;
+    chatAbortRef.current?.abort();
+    const requestAbortController = new AbortController();
+    chatAbortRef.current = requestAbortController;
 
     const aiMsgId = (Date.now() + 1).toString();
-    const placeholderAiMsg: ChatMessage = {
+    const streamingMsgBase: ChatMessage = {
       id: aiMsgId,
       sender: 'ai',
       characterId: currentPersona.id,
@@ -311,14 +323,14 @@ export function App() {
     );
     const chatTimeContext = { now: requestNow, lastInteractionAt };
 
-    const messagesWithPlaceholder = [...contextMessages, placeholderAiMsg];
-    syncMessagesToSession(messagesWithPlaceholder);
+    // Persist only the user's messages before streaming starts so aborting or switching
+    // sessions mid-flight never leaves an orphaned empty AI placeholder in storage.
+    syncMessagesToSession(contextMessages);
 
     let updateFrameId: number | null = null;
     let latestText = '';
 
     const targetSessionId = activeSessionId;
-    const targetUserId = userProfile?.id;
     const targetCharacterId = currentPersona.id;
     const currentSession =
       (userProfile && targetSessionId ? getSession(userProfile.id, targetSessionId) : null) ||
@@ -328,94 +340,123 @@ export function App() {
     const sessionEmotion = currentSession?.currentEmotion || currentEmotion;
     const activeSavedMemories = memorySettings.referenceSavedMemories ? savedMemories : undefined;
 
-    // On-demand past conversation recall (per-turn, Dual Gate + fail-open JSON selector)
-    let recalledHistoryBlock: string | undefined;
+    // LLM-native past conversation recall: compact title catalog + single-hop `recall_past_chat` tool,
+    // with automatic zero-regex selector fallback for endpoints/models without tool-calling support.
+    let pastConversationRecall: StreamingChatRecallOptions | undefined;
     const latestUserMsgForRecall = [...contextMessages].reverse().find((m) => m.sender === 'user');
     if (
       memorySettingsRef.current.referenceChatHistory &&
       latestUserMsgForRecall?.text.trim()
     ) {
-      const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
-      const model = (apiConfig.model || '').trim();
-      const calibration =
-        normalizedBaseUrl && model ? getModelCalibration(normalizedBaseUrl, model) : 1;
-      const budget = resolveContextBudgets({
-        apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
-        systemPromptTokens: 0,
-      });
-      const recallMaxTokens = resolveRecalledHistoryTokenCap(budget.totalBudget);
-      const abortController = new AbortController();
-      recallAbortRef.current = abortController;
-
-      try {
-        const recallResult = await recallPastConversations({
-          userText: latestUserMsgForRecall.text,
-          sessions: sessionsBeforeSend,
-          characterId: targetCharacterId,
-          activeSessionId: targetSessionId,
-          apiConfig,
-          persona: currentPersona,
-          userName: getUserFormattedName(userProfile),
-          maxTokens: recallMaxTokens,
+      const candidates = getRecallCandidateSessions(
+        sessionsBeforeSend,
+        targetCharacterId,
+        targetSessionId
+      );
+      if (candidates.length > 0) {
+        const normalizedBaseUrl = normalizeBaseUrl(apiConfig.baseUrl);
+        const model = (apiConfig.model || '').trim();
+        const calibration =
+          normalizedBaseUrl && model ? getModelCalibration(normalizedBaseUrl, model) : 1;
+        const budget = resolveContextBudgets({
+          apiConfig: { ...apiConfig, baseUrl: normalizedBaseUrl, model },
+          systemPromptTokens: 0,
+        });
+        const indexMaxTokens = resolvePastSessionsIndexTokenCap(budget.totalBudget);
+        const recallMaxTokens = resolveRecalledHistoryTokenCap(budget.totalBudget);
+        const formattedUserName = getUserFormattedName(userProfile);
+        const hasCustomLore = Boolean(currentPersona.customLore?.trim());
+        const catalog = buildPastSessionsIndexPromptBlock({
+          candidates,
+          userName: formattedUserName,
+          maxTokens: indexMaxTokens,
           calibration,
           now: requestNow,
-          hasCustomLore: Boolean(currentPersona.customLore?.trim()),
-          signal: abortController.signal,
         });
-        if (recallResult.block) {
-          recalledHistoryBlock = recallResult.block;
-        }
-      } catch {
-        // Fail open: never block chat sending on recall errors.
-      } finally {
-        if (recallAbortRef.current === abortController) {
-          recallAbortRef.current = null;
-        }
-      }
 
-      if (
-        activeRequestIdRef.current !== requestId ||
-        activeMemoryContextRef.current.userId !== targetUserId ||
-        activeMemoryContextRef.current.characterId !== targetCharacterId ||
-        activeMemoryContextRef.current.sessionId !== targetSessionId
-      ) {
-        if (activeRequestIdRef.current === requestId) {
-          setIsLoading(false);
+        if (catalog.block) {
+          pastConversationRecall = {
+            indexPromptBlock: catalog.block,
+            tool: buildRecallPastChatTool(),
+            executeTool: (rawArguments) =>
+              executeRecallPastChatTool({
+                rawArguments,
+                index: catalog.index,
+                candidates,
+                userText: latestUserMsgForRecall.text,
+                userName: formattedUserName,
+                personaName: currentPersona.name,
+                maxTokens: recallMaxTokens,
+                calibration,
+                now: requestNow,
+                hasCustomLore,
+              }),
+            resolveFallbackBlock: async (signal) => {
+              if (!memorySettingsRef.current.referenceChatHistory) return '';
+              const recallResult = await recallPastConversations({
+                userText: latestUserMsgForRecall.text,
+                sessions: sessionsBeforeSend,
+                characterId: targetCharacterId,
+                activeSessionId: targetSessionId,
+                apiConfig,
+                persona: currentPersona,
+                userName: formattedUserName,
+                maxTokens: recallMaxTokens,
+                recentMessages: priorMessages.slice(-4),
+                calibration,
+                now: requestNow,
+                hasCustomLore,
+                signal,
+              });
+              return recallResult.block;
+            },
+          };
         }
-        return;
       }
     }
 
-    sendStreamingChatMessage(
+    const releaseAbortController = () => {
+      if (chatAbortRef.current === requestAbortController) {
+        chatAbortRef.current = null;
+      }
+    };
+
+    void sendStreamingChatMessage(
       contextMessages,
       currentPersona,
       apiConfig,
       (_token, fullTextSoFar) => {
+        if (activeRequestIdRef.current !== requestId) return;
         latestText = fullTextSoFar;
-        const { emotions } = parseResponseText(fullTextSoFar);
-
-        if (emotions.length > 0) {
-          const activeEmotion = emotions[emotions.length - 1];
-          updateSessionEmotion(activeEmotion);
+        if (fullTextSoFar) {
+          const { emotions } = parseResponseText(fullTextSoFar);
+          if (emotions.length > 0) {
+            const activeEmotion = emotions[emotions.length - 1];
+            updateSessionEmotion(activeEmotion);
+          }
         }
 
         if (!updateFrameId) {
           updateFrameId = requestAnimationFrame(() => {
             updateFrameId = null;
+            if (activeRequestIdRef.current !== requestId) return;
+            if (!latestText) {
+              setMessages((prev) => prev.filter((msg) => msg.id !== aiMsgId));
+              return;
+            }
             const parsed = parseResponseText(latestText);
+            const liveMsg: ChatMessage = {
+              ...streamingMsgBase,
+              text: parsed.cleanText,
+              originalText: parsed.cleanText,
+              jaText: parsed.jaText,
+              emotions: parsed.emotions,
+              actions: parsed.actions,
+            };
             setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === aiMsgId
-                  ? {
-                      ...msg,
-                      text: parsed.cleanText,
-                      originalText: parsed.cleanText,
-                      jaText: parsed.jaText,
-                      emotions: parsed.emotions,
-                      actions: parsed.actions
-                    }
-                  : msg
-              )
+              prev.some((msg) => msg.id === aiMsgId)
+                ? prev.map((msg) => (msg.id === aiMsgId ? liveMsg : msg))
+                : [...prev, liveMsg]
             );
           });
         }
@@ -425,6 +466,8 @@ export function App() {
           cancelAnimationFrame(updateFrameId);
           updateFrameId = null;
         }
+        releaseAbortController();
+        if (activeRequestIdRef.current !== requestId) return;
         setIsLoading(false);
         const { emotions, actions, cleanText, jaText } = parseResponseText(fullText);
         let finalEmotion = currentEmotion;
@@ -447,18 +490,27 @@ export function App() {
           createdAt: Date.now()
         };
 
-        const next = messagesWithPlaceholder.map((msg) => (msg.id === aiMsgId ? finalMsg : msg));
+        const next = [...contextMessages, finalMsg];
         syncMessagesToSession(next);
 
         soundService.playReceive();
         speakMessage(finalMsg, currentPersona, apiConfig);
 
-        // Silent background 1x descriptive auto-title on first substantive turn
-        if (userProfile && targetSessionId && !titlingSessionsRef.current.has(targetSessionId)) {
+        // Silent background descriptive auto-title (LLM self-gates via `NONE`, capped per session)
+        const titleAttempts = targetSessionId
+          ? (titleAttemptsRef.current.get(targetSessionId) ?? 0)
+          : MAX_AUTO_TITLE_ATTEMPTS;
+        if (
+          userProfile &&
+          targetSessionId &&
+          titleAttempts < MAX_AUTO_TITLE_ATTEMPTS &&
+          !titlingSessionsRef.current.has(targetSessionId)
+        ) {
           const sessionForTitle = getSession(userProfile.id, targetSessionId);
           if (sessionForTitle && shouldGenerateSessionTitle(sessionForTitle, next)) {
             const titleUserId = userProfile.id;
             titlingSessionsRef.current.add(targetSessionId);
+            titleAttemptsRef.current.set(targetSessionId, titleAttempts + 1);
             void generateSessionTitle({
               messages: next,
               persona: currentPersona,
@@ -610,6 +662,8 @@ export function App() {
           cancelAnimationFrame(updateFrameId);
           updateFrameId = null;
         }
+        releaseAbortController();
+        if (activeRequestIdRef.current !== requestId) return;
         console.error("Streaming error:", err);
         setIsLoading(false);
         addToast('error', 'AI Gateway Error', 'Failed to retrieve response from AI engine. Please verify your connection or API key.');
@@ -620,12 +674,18 @@ export function App() {
       lastSummarizedIndex,
       activeSavedMemories,
       chatTimeContext,
-      recalledHistoryBlock
+      undefined,
+      {
+        pastConversationRecall,
+        signal: requestAbortController.signal,
+      }
     ).catch((err: unknown) => {
       if (updateFrameId) {
         cancelAnimationFrame(updateFrameId);
         updateFrameId = null;
       }
+      releaseAbortController();
+      if (activeRequestIdRef.current !== requestId) return;
       console.error('Streaming startup error:', err);
       setIsLoading(false);
       addToast('error', 'AI Gateway Error', err instanceof Error ? err.message : 'Failed to start AI chat request.');
@@ -646,7 +706,7 @@ export function App() {
     };
 
     const updatedMessages = [...messages, userMsg];
-    void executeStreamingChat(updatedMessages);
+    executeStreamingChat(updatedMessages);
   };
 
   const handleRegenerateResponse = () => {
@@ -663,7 +723,7 @@ export function App() {
     if (lastUserIndex === -1) return;
 
     const trimmedHistory = messages.slice(0, lastUserIndex + 1);
-    void executeStreamingChat(trimmedHistory);
+    executeStreamingChat(trimmedHistory);
   };
 
   const handleUpdateCustomLore = (newLore: string) => {
