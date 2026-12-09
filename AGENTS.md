@@ -74,6 +74,7 @@ docs/                        Currently empty
 - Match the existing style: 2-space indent, single quotes, semicolons, JSDoc comments on exported functions.
 - Put logic in `services/`, `avatar/`, or `hooks/`, not inside large components. `App.tsx`, `SettingsModal.tsx`, and `App.css` are already large, so prefer extracting over growing them.
 - Styling is plain CSS (`src/App.css`, `src/index.css`). No CSS framework.
+- Do not use rigid regexes, hardcoded multilingual keyword/stopword lists, or substring heuristics to guess user intent, phatic messages, topics, or free-form natural-language meaning. Use LLM tool calling, structured JSON output, or LLM self-gating instead; limit regexes to strict syntactic or structural tasks (defined tags, whitespace normalization, URL/protocol checks, or high-confidence secret formats).
 
 ## Testing
 
@@ -108,6 +109,7 @@ Never:
 - Commit `.env`, `dist/`, `node_modules/`, or build artifacts.
 - Push to `main` directly or create commits unless asked.
 - Hard-code API keys or endpoints that contain credentials.
+- Add rigid or heuristic regexes to guess natural-language intent, phatic chat, topic relevance, or free-form LLM phrasing.
 
 ## Gotchas
 
