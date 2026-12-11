@@ -16,7 +16,7 @@ export interface EmotionCapability {
 }
 
 /**
- * Official registry of all 3D facial expressions supported by Viera's avatar engine
+ * Official registry of all Live2D facial expressions supported by Viera's avatar engine
  */
 export const EMOTION_REGISTRY: EmotionCapability[] = [
   // 1. NEUTRAL
@@ -147,8 +147,8 @@ export function generateExpressionPromptSection(currentMood: string): string {
   const eyes = EYE_REGISTRY.map(e => `- ${e.id}: ${e.description}`).join('\n');
   const levels = Object.keys(LEVELS).join(', ');
 
-  return `[3D VISUAL EMOTIONS & EXPRESSION SYSTEM]:
-Your 3D avatar actively reflects your emotions in real time. Current mood: "${currentMood}".
+  return `[VISUAL EMOTIONS & FACIAL EXPRESSIONS]:
+The user can see you directly, and your face and expressions reflect your feelings in real time. Current mood: "${currentMood}".
 
 Whenever your feelings change, begin your response with ONE tag. A tag is a base expression, an optional strength, and optional modifiers layered on top:
 [base]  [base:level]  [base:level+modifier:level+modifier]

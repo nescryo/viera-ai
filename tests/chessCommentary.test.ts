@@ -191,9 +191,12 @@ describe('buildChessChatPrompt & move helpers', () => {
     expect(CHESS_SYSTEM_PROMPT_ADDENDUM).toContain('Never mention hints, engines, Stockfish');
   });
 
-  it('addendum covers move review moments and follow-up review questions', () => {
+  it('addendum covers move review moments and follow-up review questions without forcing unsupported tactical claims', () => {
     expect(CHESS_SYSTEM_PROMPT_ADDENDUM).toContain('[Chess Move Review]');
     expect(CHESS_SYSTEM_PROMPT_ADDENDUM).toContain('[Chess Review Question]');
+    expect(CHESS_SYSTEM_PROMPT_ADDENDUM).toContain('strongest opponent reply if listed');
+    expect(CHESS_SYSTEM_PROMPT_ADDENDUM).toContain('Never invent notation, illegal variations, tactical threats, captures, or unsupported reasons');
+    expect(CHESS_SYSTEM_PROMPT_ADDENDUM).not.toContain('why the stronger move (if provided) was better');
   });
 });
 

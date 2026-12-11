@@ -5,7 +5,7 @@ import {
   getModelCalibration,
   truncatePlainTextToTokenBudget,
 } from '../contextBudget';
-import { stripThinkBlocks } from './sessionTitleService';
+import { stripThinkBlocks } from './thinkBlocks';
 import {
   formatCurrentDateAnchor,
   formatLocalIsoDate,

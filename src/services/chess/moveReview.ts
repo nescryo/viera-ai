@@ -61,6 +61,8 @@ export interface ReviewedMove {
   bestMoveUci?: string;
   /** Engine's best move in SAN, verified against the position. */
   bestMoveSan?: string;
+  /** Opponent's strongest reply in SAN after a non-optimal user move, verified against `fenAfter`. */
+  opponentReplySan?: string;
 }
 
 /**
@@ -137,6 +139,8 @@ export function classifyMove(
   return 'good';
 }
 
+const MISTAKE_LABELS: readonly MoveLabel[] = ['inaccuracy', 'mistake', 'blunder'];
+
 /**
  * Judges every user move that has the analyses it needs. Moves whose positions are
  * missing from `analyses`, or have no score, are skipped.
@@ -155,6 +159,7 @@ export function reviewUserMoves(
     if (!before || before.evalCp === undefined) continue;
 
     let userCpAfter: number;
+    let opponentReplyUci: string | undefined;
     if (ply.terminalAfter === 'checkmate') {
       userCpAfter = MATE_CP;
     } else if (ply.terminalAfter === 'draw') {
@@ -163,6 +168,7 @@ export function reviewUserMoves(
       const after = analyses.get(ply.fenAfter);
       if (!after || after.evalCp === undefined) continue;
       userCpAfter = toUserCp(ply.fenAfter, after.evalCp, userColor);
+      opponentReplyUci = after.bestMove ?? undefined;
     }
 
     const userCpBefore = toUserCp(ply.fenBefore, before.evalCp, userColor);
@@ -172,6 +178,10 @@ export function reviewUserMoves(
     const label = ply.terminalAfter === 'checkmate'
       ? 'best'
       : classifyMove(winBefore, winAfter, ply.uci, bestMoveUci);
+    const opponentReplySan =
+      opponentReplyUci && MISTAKE_LABELS.includes(label)
+        ? uciToSan(ply.fenAfter, opponentReplyUci)
+        : undefined;
 
     reviewed.push({
       ply,
@@ -183,14 +193,13 @@ export function reviewUserMoves(
       winAfter,
       drop: winBefore - winAfter,
       ...(bestMoveUci ? { bestMoveUci } : {}),
-      ...(bestMoveUci && bestMoveUci !== ply.uci ? { bestMoveSan: uciToSan(ply.fenBefore, bestMoveUci) } : {})
+      ...(bestMoveUci && bestMoveUci !== ply.uci ? { bestMoveSan: uciToSan(ply.fenBefore, bestMoveUci) } : {}),
+      ...(opponentReplySan ? { opponentReplySan } : {})
     });
   }
 
   return reviewed;
 }
-
-const MISTAKE_LABELS: readonly MoveLabel[] = ['inaccuracy', 'mistake', 'blunder'];
 
 /**
  * Picks the moments worth narrating: the user's worst mistakes (largest win% drop),
@@ -249,6 +258,9 @@ export function buildReviewMomentPrompt(input: ReviewMomentPromptInput): string 
     `User's position after the move: ${categorizeEval(move.userCpAfter)}`
   ];
 
+  if (move.label !== 'best' && move.opponentReplySan) {
+    lines.push(`Strongest opponent reply after the move: ${move.opponentReplySan}`);
+  }
   if (move.label !== 'best' && move.bestMoveSan) {
     lines.push(`Stronger move the user had: ${move.bestMoveSan}`);
   }
@@ -283,6 +295,9 @@ export function buildReviewChatPrompt(input: ReviewChatPromptInput): string {
     `User's position after the move: ${categorizeEval(move.userCpAfter)}`
   ];
 
+  if (move.label !== 'best' && move.opponentReplySan) {
+    lines.push(`Strongest opponent reply after the move: ${move.opponentReplySan}`);
+  }
   if (move.label !== 'best' && move.bestMoveSan) {
     lines.push(`Stronger move the user had: ${move.bestMoveSan}`);
   }

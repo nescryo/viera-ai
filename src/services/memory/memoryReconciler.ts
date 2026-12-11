@@ -1,6 +1,6 @@
 import { estimateTextTokens } from '../contextBudget';
 import { createMemoryId } from './memoryStorageService';
-import { stripThinkBlocks } from './sessionTitleService';
+import { stripThinkBlocks } from './thinkBlocks';
 import { formatRelativeMemoryAge } from './timeContext';
 import {
   MAX_MEMORY_ITEM_CHARS,

@@ -2,6 +2,9 @@ import type { ApiConfig, ChatMessage, ChatSession, Persona, UserProfile } from '
 import { getUserFormattedName, normalizeBaseUrl } from '../aiService';
 import { getModelCalibration, truncatePlainTextToTokenBudget } from '../contextBudget';
 import { generateAutoTitle } from '../historyService';
+import { stripThinkBlocks } from './thinkBlocks';
+
+export { stripThinkBlocks };
 
 export interface GenerateSessionTitleInput {
   messages: readonly Pick<ChatMessage, 'sender' | 'text' | 'rawText'>[];
@@ -17,8 +20,6 @@ const TITLE_TIMEOUT_MS = 10_000;
 const MAX_TITLE_TRANSCRIPT_TOKENS = 500;
 const DEFAULT_SESSION_TITLE = 'new conversation';
 const PUNCTUATION_OR_SYMBOL_ONLY_REGEX = /^[\s\p{P}\p{S}]+$/u;
-const THINK_BLOCK_REGEX = /<think\b[^>]*>[\s\S]*?<\/think>/gi;
-const UNCLOSED_THINK_REGEX = /<think\b[^>]*>[\s\S]*$/i;
 
 const QUOTE_PAIRS: readonly [string, string][] = [
   ['"', '"'],
@@ -81,13 +82,6 @@ function unwrapOuterMatchingQuotes(text: string): string {
   }
 
   return cleaned;
-}
-
-/**
- * Strips `<think>...</think>` reasoning blocks (including unclosed trailing blocks) from LLM output.
- */
-export function stripThinkBlocks(text: string): string {
-  return text.replace(THINK_BLOCK_REGEX, '').replace(UNCLOSED_THINK_REGEX, '').trim();
 }
 
 /**

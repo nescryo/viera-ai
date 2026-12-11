@@ -38,20 +38,27 @@ python3 vits_server.py   # serves GET http://localhost:5000/tts?text=...&charact
 src/
   App.tsx, main.tsx          App entry and top-level state wiring
   avatar/                    Pure Live2D animation logic: breathing, idleSway, saccade, spring,
-                             paramBlender, live2dMasks, renderQuality
+                             paramBlender, live2dMasks, renderQuality, and interactive rig/
   characters/                Character packages (registry.ts, types.ts, deepseek-chan/)
   components/live2d/         Scene.tsx (PixiJS stage and Live2D model)
-  components/ui/             Chat overlay, header, modals (settings, login, profile, history, onboarding), toasts
-  data/                      aiProviders.ts, emotionRegistry.ts
-  hooks/                     useChatSessions, useSpeechAudio, useToasts
-  services/                  aiService, authService, historyService, soundService, ttsService,
-                             expressionValidator, dubbingValidator, and small helpers
+  components/ui/             Chat overlay, header, chess panel, modals (settings, login, profile,
+                             history, minigame, onboarding), toasts
+  data/                      aiProviders.ts, emotionRegistry.ts, minigames.ts
+  hooks/                     useChatSessions, useChessGame, useChessReview, useSavedMemories,
+                             useSpeechAudio, useMobileViewport, useToasts
+  services/                  aiService, authService, chatSyncService, contextBudget, historyService,
+                             soundService, ttsService, expressionValidator, dubbingValidator, and helpers
+  services/chess/            Stockfish engine wrapper, chessSession, commentary, difficulty, evalMood,
+                             gameEvents, gameResult, moveReview, boardView
+  services/memory/           Saved memories & cross-session recall (chatHistoryRecall, memoryExtractor,
+                             memoryGate, memoryReconciler, memoryStorageService, memorySyncService,
+                             sessionTitleService, thinkBlocks, timeContext, memoryTypes)
   services/tts/              universalTtsEngine, ttsConfigResolver, ttsChunker, playbackQueue,
                              lipSyncSolver, lipsyncAnalyzer, ttsTypes
   types/                     Shared types (index.ts)
 tests/                       Vitest tests (*.test.ts)
 public/models/deepseek-chan/ Live2D model (moc3, model3.json, textures, motions, expressions) and its terms of use
-scripts/                     benchmark_persona.mjs
+scripts/                     benchmark_persona.mjs, benchmark_memory.mjs, benchmark_history.mjs
 reference/                   Third-party reference material (gitignored). Do not modify.
 docs/                        Currently empty
 ```
@@ -120,5 +127,5 @@ Never:
 - Model file names are Chinese (`大肥鱼.*`), so `modelUrl` is URL-encoded. Keep that encoding when editing it.
 - The model textures are 4096px PNGs (about 44 MB), so the PWA precache is large (about 62 MB).
 - `vits_server.py` uses only the Python standard library, but it shells out to the `edge-tts` executable. If the executable is missing, it logs a warning and returns no audio.
-- `src/characters/deepseek-chan/lore.ts` exports `DEEPSEEK_CHAN_CANON_LORE`, which is empty for now. Only `scripts/benchmark_persona.mjs` imports it.
+- `src/characters/deepseek-chan/lore.ts` exports `DEEPSEEK_CHAN_CANON_LORE` (short baseline canon lore) and is imported by both `src/characters/deepseek-chan/index.ts` and `scripts/benchmark_persona.mjs`.
 - The repository has many large binary assets. Avoid reading or diffing them.

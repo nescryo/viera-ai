@@ -225,21 +225,24 @@ describe('buildReviewMomentPrompt', () => {
       [plies[0].fenBefore, { bestMove: 'e2e4', evalCp: 30 }],
       [plies[0].fenAfter, { bestMove: 'e7e5', evalCp: -30 }]
     ]);
-    const [, blunder] = reviewUserMoves(plies, analyses, 'w');
+    const [firstMove, blunder] = reviewUserMoves(plies, analyses, 'w');
+    expect(firstMove.opponentReplySan).toBeUndefined();
+    expect(blunder.opponentReplySan).toBe('Nc6');
     const prompt = buildReviewMomentPrompt({ move: blunder, position: 1, total: 2 });
 
     expect(prompt).toContain('[Chess Move Review]');
     expect(prompt).toContain('Moment 1 of 2');
     expect(prompt).toContain('Move: 2. Qh5');
     expect(prompt).toContain('Verdict: blunder');
+    expect(prompt).toContain('Strongest opponent reply after the move: Nc6');
     expect(prompt).toContain('Stronger move the user had: Nf3');
     expect(prompt).toContain('losing');
     expect(prompt).toContain('paused for this review');
     expect(prompt).not.toMatch(/\b500\b|\b30\b|cp/);
   });
 
-  it('omits the stronger move for best moves and reports a finished game', () => {
-    const move = { ...fakeMove(0, 'best', 0), bestMoveSan: 'e4' };
+  it('omits the stronger move and opponent reply for best moves and reports a finished game', () => {
+    const move = { ...fakeMove(0, 'best', 0), bestMoveSan: 'e4', opponentReplySan: 'e5' };
     const prompt = buildReviewMomentPrompt({
       move,
       position: 1,
@@ -247,6 +250,7 @@ describe('buildReviewMomentPrompt', () => {
       result: { outcome: 'user-win', reason: 'checkmate' }
     });
     expect(prompt).not.toContain('Stronger move');
+    expect(prompt).not.toContain('Strongest opponent reply');
     expect(prompt).toContain('finished (user-win, checkmate)');
   });
 });
@@ -291,6 +295,7 @@ describe('buildReviewChatPrompt & board helpers', () => {
     expect(prompt).toContain('Reviewed move: 2. Qh5');
     expect(prompt).toContain(`Position before the move (FEN): ${blunder.ply.fenBefore}`);
     expect(prompt).toContain(`Position after the move (FEN): ${blunder.ply.fenAfter}`);
+    expect(prompt).toContain('Strongest opponent reply after the move: Nc6');
     expect(prompt).toContain('Stronger move the user had: Nf3');
     expect(prompt).toContain('Why was Nf3 better than Qh5?');
     expect(prompt).not.toMatch(/\b500\b|\b30\b|cp/);

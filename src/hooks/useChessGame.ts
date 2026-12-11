@@ -222,7 +222,12 @@ export function useChessGame(options: UseChessGameOptions = {}): UseChessGame {
         },
         activeUser,
         undefined,
-        fallbackMood
+        fallbackMood,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { omitNarrativePrompt: true }
       );
       return true;
     },
