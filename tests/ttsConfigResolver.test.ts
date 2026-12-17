@@ -3,16 +3,18 @@ import {
   resolveTtsSettings,
   isTtsEnabled,
   resolveInitialTtsEnabled,
+  requiresTtsModel,
 } from '../src/services/tts/ttsConfigResolver';
 import type { ApiConfig } from '../src/types';
 
 describe('ttsConfigResolver', () => {
-  it('returns safe fallback settings when apiConfig is undefined', () => {
+  it('returns safe fallback settings with empty model when apiConfig is undefined', () => {
     const settings = resolveTtsSettings(undefined, 'Hello world');
     expect(settings.mode).toBe('normal');
     expect(settings.provider).toBe('fish-audio');
     expect(settings.apiKey).toBe('');
-    expect(settings.model).toBe('s2.1-pro-free');
+    expect(settings.model).toBe('');
+    expect(settings.isMissingModel).toBe(true);
     expect(settings.isFallbackWebSpeech).toBe(true);
   });
 
@@ -25,7 +27,7 @@ describe('ttsConfigResolver', () => {
       jpTtsProvider: 'fish-audio',
       jpTtsApiKey: 'fish-jp-key',
       jpTtsReferenceId: 'jp-ref-123',
-      jpTtsModel: 's2.1-pro-free',
+      jpTtsModel: 's3-pro-free',
       normalTtsProvider: 'universal',
       normalTtsApiKey: 'norm-key'
     };
@@ -35,6 +37,8 @@ describe('ttsConfigResolver', () => {
     expect(settings.provider).toBe('fish-audio');
     expect(settings.apiKey).toBe('fish-jp-key');
     expect(settings.referenceId).toBe('jp-ref-123');
+    expect(settings.model).toBe('s3-pro-free');
+    expect(settings.isMissingModel).toBe(false);
     expect(settings.isFallbackWebSpeech).toBe(false);
   });
 
@@ -110,17 +114,28 @@ describe('ttsConfigResolver', () => {
     const edgeSettings = resolveTtsSettings(edgeConfig, 'Edge test');
     expect(edgeSettings.provider).toBe('edge');
     expect(edgeSettings.isFallbackWebSpeech).toBe(false);
+    expect(edgeSettings.isMissingModel).toBe(false);
 
-    const localUniversalConfig: ApiConfig = {
+    const localUniversalWithoutModel: ApiConfig = {
       baseUrl: 'https://api.openai.com/v1',
       apiKey: 'sk-test',
       model: 'gpt-4o',
       normalTtsProvider: 'universal',
       normalTtsUrl: 'http://localhost:8880/v1'
     };
-    const localSettings = resolveTtsSettings(localUniversalConfig, 'Local universal test');
+    const localMissingModel = resolveTtsSettings(localUniversalWithoutModel, 'Local universal test');
+    expect(localMissingModel.provider).toBe('universal');
+    expect(localMissingModel.isFallbackWebSpeech).toBe(false);
+    expect(localMissingModel.isMissingModel).toBe(true);
+
+    const localUniversalWithModel: ApiConfig = {
+      ...localUniversalWithoutModel,
+      normalTtsModel: 'kokoro'
+    };
+    const localSettings = resolveTtsSettings(localUniversalWithModel, 'Local universal test');
     expect(localSettings.provider).toBe('universal');
     expect(localSettings.isFallbackWebSpeech).toBe(false);
+    expect(localSettings.isMissingModel).toBe(false);
   });
 
   it('flags isFallbackWebSpeech when explicit webspeech provider is selected', () => {
@@ -133,6 +148,32 @@ describe('ttsConfigResolver', () => {
     const settings = resolveTtsSettings(config, 'Web speech test');
     expect(settings.provider).toBe('webspeech');
     expect(settings.isFallbackWebSpeech).toBe(true);
+    expect(settings.isMissingModel).toBe(false);
+  });
+
+  it('does not fall back to legacy fishAudioModel when normalTtsModel is explicitly empty', () => {
+    const config: ApiConfig = {
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-test',
+      model: 'gpt-4o',
+      normalTtsProvider: 'fish-audio',
+      normalTtsApiKey: 'fish-key',
+      normalTtsModel: '',
+      fishAudioModel: 's3-pro-free'
+    };
+    const settings = resolveTtsSettings(config, 'Hello');
+    expect(settings.model).toBe('');
+    expect(settings.isMissingModel).toBe(true);
+  });
+
+  describe('requiresTtsModel', () => {
+    it('requires a model for fish-audio, universal, and custom, and not for edge or webspeech', () => {
+      expect(requiresTtsModel('fish-audio')).toBe(true);
+      expect(requiresTtsModel('universal')).toBe(true);
+      expect(requiresTtsModel('custom')).toBe(true);
+      expect(requiresTtsModel('edge')).toBe(false);
+      expect(requiresTtsModel('webspeech')).toBe(false);
+    });
   });
 
   describe('isTtsEnabled', () => {

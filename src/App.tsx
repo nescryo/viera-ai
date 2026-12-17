@@ -148,7 +148,7 @@ export function App() {
       ttsProvider: 'fish-audio',
       fishAudioApiKey: '',
       fishAudioReferenceId: '',
-      fishAudioModel: 's2.1-pro-free',
+      fishAudioModel: '',
       customTtsUrl: '',
       customTtsApiKey: '',
       customTtsModel: '',

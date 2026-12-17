@@ -41,8 +41,10 @@ export async function synthesizeFishAudio(options: {
   }
 
   const refId = referenceId?.trim() || undefined;
-  const rawModel = (model || '').trim();
-  const selectedModel = (!rawModel || rawModel === 'tts-1') ? 's2.1-pro-free' : rawModel;
+  const selectedModel = (model || '').trim();
+  if (!selectedModel) {
+    throw new Error('Fish Audio requires a selected TTS model. Please choose a model in Voice Settings.');
+  }
   const headerModel = selectedModel.replace(/^fish-audio\//, '');
 
   const endpoint = isOpenRouter ? 'https://openrouter.ai/api/v1/audio/speech' : '/fish_audio_api/v1/tts';
@@ -116,7 +118,12 @@ export async function synthesizeOpenAiCompatible(options: {
   voiceId?: string;
   signal?: AbortSignal;
 }): Promise<ArrayBuffer> {
-  const { text, baseUrl, apiKey, model = 'tts-1', voiceId = 'nova', signal } = options;
+  const { text, baseUrl, apiKey, model, voiceId = 'nova', signal } = options;
+
+  const selectedModel = (model || '').trim();
+  if (!selectedModel) {
+    throw new Error('TTS requires a selected model. Please choose a model in Voice Settings.');
+  }
 
   let targetEndpoint = baseUrl.trim() || 'https://api.openai.com/v1';
   if (!targetEndpoint.includes('/audio/speech')) {
@@ -133,7 +140,7 @@ export async function synthesizeOpenAiCompatible(options: {
   }
 
   const payload = {
-    model: model.trim() || 'tts-1',
+    model: selectedModel,
     input: text,
     response_format: 'mp3',
     voice: voiceId.trim() || 'nova'

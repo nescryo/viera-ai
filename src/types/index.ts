@@ -74,6 +74,7 @@ export interface ApiConfig {
   normalTtsUrl?: string;
   normalTtsApiKey?: string;
   normalTtsModel?: string;
+  normalTtsAvailableModels?: string[];
   normalTtsVoice?: string;
   normalTtsReferenceId?: string;
 
@@ -82,6 +83,7 @@ export interface ApiConfig {
   jpTtsUrl?: string;
   jpTtsApiKey?: string;
   jpTtsModel?: string;
+  jpTtsAvailableModels?: string[];
   jpTtsVoice?: string;
   jpTtsReferenceId?: string;
 

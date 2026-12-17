@@ -11,6 +11,14 @@ export interface ResolvedTtsSettings {
   voiceId: string;
   referenceId: string;
   isFallbackWebSpeech: boolean;
+  isMissingModel: boolean;
+}
+
+/**
+ * Returns true if the resolved TTS provider requires an explicit model selection.
+ */
+export function requiresTtsModel(provider: ResolvedTtsProvider): boolean {
+  return provider === 'fish-audio' || provider === 'universal' || provider === 'custom';
 }
 
 /**
@@ -96,7 +104,7 @@ export function resolveTtsSettings(
     rawUrl = apiConfig?.customTtsUrl
       || (apiConfig?.baseUrl && !apiConfig.baseUrl.includes('deepseek') ? apiConfig.baseUrl : 'https://api.openai.com/v1');
   }
-  if (!rawModel) {
+  if (rawModel === undefined) {
     rawModel = (rawProvider === 'fish-audio' ? apiConfig?.fishAudioModel : apiConfig?.customTtsModel) || '';
   }
   if (!rawVoiceId) {
@@ -123,16 +131,8 @@ export function resolveTtsSettings(
   const voiceId = (rawVoiceId || 'nova').trim();
   const referenceId = (rawRefId || '').trim();
 
-  let model = (rawModel || '').trim();
-  if (provider === 'fish-audio') {
-    if (!model || model === 'tts-1') {
-      model = 's2.1-pro-free';
-    }
-  } else if (provider === 'universal') {
-    if (!model) {
-      model = 'tts-1';
-    }
-  }
+  const model = (rawModel || '').trim();
+  const isMissingModel = requiresTtsModel(provider) && !model;
 
   // Determine whether we should fall back to Web Speech
   const isLocalUniversal = baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1');
@@ -149,6 +149,7 @@ export function resolveTtsSettings(
     model,
     voiceId,
     referenceId,
-    isFallbackWebSpeech
+    isFallbackWebSpeech,
+    isMissingModel
   };
 }

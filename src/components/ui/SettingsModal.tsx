@@ -4,6 +4,9 @@ import { X, Save, Settings2 } from 'lucide-react';
 import { validateApiKeyAndFetchModels } from '../../services/aiService';
 import { AI_PROVIDERS, type AiProviderInfo, getProviderById } from '../../data/aiProviders';
 import { ttsService } from '../../services/ttsService';
+import { requiresTtsModel } from '../../services/tts/ttsConfigResolver';
+import { canFetchTtsModels } from '../../services/tts/ttsModels';
+import { useTtsModelCatalog } from '../../hooks/useTtsModelCatalog';
 import { DEFAULT_CHARACTER_PACKAGE } from '../../characters/registry';
 import { AiSection, type ValidationStatus } from './settings/AiSection';
 import { VoiceEngineFields } from './settings/VoiceEngineFields';
@@ -83,10 +86,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ''
   );
   const [normalTtsModel, setNormalTtsModel] = useState(() => {
-    if (apiConfig.normalTtsModel) return apiConfig.normalTtsModel;
-    const initialProvider = apiConfig.normalTtsProvider || (apiConfig.ttsProvider as TtsNormalProvider) || 'fish-audio';
-    if (initialProvider === 'fish-audio') return apiConfig.fishAudioModel || 's2.1-pro-free';
-    return apiConfig.customTtsModel || 'tts-1';
+    if (typeof apiConfig.normalTtsModel === 'string') return apiConfig.normalTtsModel;
+    const initialTtsProvider = apiConfig.normalTtsProvider || (apiConfig.ttsProvider as TtsNormalProvider) || 'fish-audio';
+    if (initialTtsProvider === 'fish-audio') return apiConfig.fishAudioModel || '';
+    return apiConfig.customTtsModel || '';
   });
   const [normalTtsVoice, setNormalTtsVoice] = useState(apiConfig.normalTtsVoice || apiConfig.customTtsVoiceId || 'nova');
   const [normalTtsReferenceId, setNormalTtsReferenceId] = useState(
@@ -95,13 +98,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Japanese Dubbing (JP) TTS Configuration
   const [jpTtsProvider, setJpTtsProvider] = useState<TtsJpProvider>(apiConfig.jpTtsProvider || 'fish-audio');
-  const [jpTtsModel, setJpTtsModel] = useState(apiConfig.jpTtsModel || apiConfig.fishAudioModel || 's2.1-pro-free');
+  const [jpTtsModel, setJpTtsModel] = useState(() => {
+    if (typeof apiConfig.jpTtsModel === 'string') return apiConfig.jpTtsModel;
+    const initialJpProvider = apiConfig.jpTtsProvider || 'fish-audio';
+    if (initialJpProvider === 'fish-audio') return apiConfig.fishAudioModel || '';
+    return apiConfig.customTtsModel || '';
+  });
   const [jpTtsReferenceId, setJpTtsReferenceId] = useState(
     apiConfig.jpTtsReferenceId || (apiConfig.fishAudioReferenceId === '7f92f8afb8ec43bf81429cc1c9199cb1' ? '' : (apiConfig.fishAudioReferenceId || ''))
   );
   const [jpTtsApiKey, setJpTtsApiKey] = useState(apiConfig.jpTtsApiKey || apiConfig.fishAudioApiKey || '');
   const [jpTtsUrl, setJpTtsUrl] = useState(apiConfig.jpTtsUrl || '');
   const [jpTtsVoice, setJpTtsVoice] = useState(apiConfig.jpTtsVoice || '');
+
+  const normalTtsCatalog = useTtsModelCatalog({ initialModels: apiConfig.normalTtsAvailableModels });
+  const jpTtsCatalog = useTtsModelCatalog({ initialModels: apiConfig.jpTtsAvailableModels });
+  const autoFetchedTtsRef = useRef<{ normal: boolean; jp: boolean }>({ normal: false, jp: false });
 
   // Audio Testing State
   const [isTestingAudio, setIsTestingAudio] = useState<'normal' | 'jp' | null>(null);
@@ -233,6 +245,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
 
+    const activeTestProvider = tab === 'jp' ? jpTtsProvider : normalTtsProvider;
+    const activeTestModel = (tab === 'jp' ? jpTtsModel : normalTtsModel).trim();
+    if (requiresTtsModel(activeTestProvider) && !activeTestModel) {
+      return;
+    }
+
     setIsTestingAudio(tab);
 
     const testConfig: ApiConfig = {
@@ -257,7 +275,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ttsProvider: tab === 'jp' ? jpTtsProvider : normalTtsProvider,
       fishAudioApiKey: tab === 'jp' ? jpTtsApiKey.trim() : (normalTtsApiKey.trim() || apiConfig.fishAudioApiKey || ''),
       fishAudioReferenceId: tab === 'jp' ? jpTtsReferenceId.trim() : normalTtsReferenceId.trim(),
-      fishAudioModel: tab === 'jp' ? jpTtsModel.trim() : (normalTtsProvider === 'fish-audio' && (!normalTtsModel || normalTtsModel === 'tts-1') ? 's2.1-pro-free' : normalTtsModel.trim()),
+      fishAudioModel: tab === 'jp' ? jpTtsModel.trim() : normalTtsModel.trim(),
       customTtsUrl: tab === 'jp' ? jpTtsUrl.trim() : normalTtsUrl.trim(),
       customTtsApiKey: tab === 'jp' ? jpTtsApiKey.trim() : normalTtsApiKey.trim(),
       customTtsModel: tab === 'jp' ? jpTtsModel.trim() : normalTtsModel.trim(),
@@ -312,11 +330,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       normalTtsUrl: normalTtsUrl.trim(),
       normalTtsApiKey: normalTtsApiKey.trim(),
       normalTtsModel: normalTtsModel.trim(),
+      normalTtsAvailableModels: normalTtsCatalog.availableModels,
       normalTtsVoice: normalTtsVoice.trim(),
       normalTtsReferenceId: normalTtsReferenceId.trim(),
 
       jpTtsProvider,
       jpTtsModel: jpTtsModel.trim(),
+      jpTtsAvailableModels: jpTtsCatalog.availableModels,
       jpTtsReferenceId: jpTtsReferenceId.trim(),
       jpTtsApiKey: jpTtsApiKey.trim(),
       jpTtsUrl: jpTtsUrl.trim(),
@@ -326,7 +346,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ttsProvider: ttsMode === 'japanese-dub' ? jpTtsProvider : normalTtsProvider,
       fishAudioApiKey: (ttsMode === 'japanese-dub' ? jpTtsApiKey : (normalTtsProvider === 'fish-audio' ? (normalTtsApiKey || apiConfig.fishAudioApiKey || '') : jpTtsApiKey)).trim(),
       fishAudioReferenceId: (ttsMode === 'japanese-dub' ? jpTtsReferenceId : (normalTtsProvider === 'fish-audio' ? normalTtsReferenceId : jpTtsReferenceId)).trim(),
-      fishAudioModel: (ttsMode === 'japanese-dub' ? jpTtsModel : (normalTtsProvider === 'fish-audio' ? (normalTtsModel === 'tts-1' ? 's2.1-pro-free' : normalTtsModel) : jpTtsModel)).trim(),
+      fishAudioModel: (ttsMode === 'japanese-dub' ? jpTtsModel : normalTtsModel).trim(),
       customTtsUrl: (ttsMode === 'japanese-dub' ? jpTtsUrl : normalTtsUrl).trim(),
       customTtsApiKey: (ttsMode === 'japanese-dub' ? jpTtsApiKey : normalTtsApiKey).trim(),
       customTtsModel: (ttsMode === 'japanese-dub' ? jpTtsModel : normalTtsModel).trim(),
@@ -335,16 +355,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose();
   };
 
-  // Keeps the model in sync when switching the chat-language voice engine
+  const handleNormalTtsUrlChange = (val: string) => {
+    setNormalTtsUrl(val);
+    normalTtsCatalog.scheduleFetch(val, normalTtsApiKey, normalTtsProvider, true);
+  };
+
+  const handleNormalTtsApiKeyChange = (val: string) => {
+    setNormalTtsApiKey(val);
+    normalTtsCatalog.scheduleFetch(normalTtsUrl, val, normalTtsProvider);
+  };
+
+  const handleJpTtsUrlChange = (val: string) => {
+    setJpTtsUrl(val);
+    jpTtsCatalog.scheduleFetch(val, jpTtsApiKey, jpTtsProvider, true);
+  };
+
+  const handleJpTtsApiKeyChange = (val: string) => {
+    setJpTtsApiKey(val);
+    jpTtsCatalog.scheduleFetch(jpTtsUrl, val, jpTtsProvider);
+  };
+
+  // Clears the selected model when switching engines so no hidden default is applied
   const handleSelectNormalEngine = (id: TtsNormalProvider) => {
+    if (id === normalTtsProvider) return;
     setNormalTtsProvider(id);
-    const isFishModel = normalTtsModel.startsWith('s2.1') || normalTtsModel.includes('fish-audio');
-    if (id === 'fish-audio') {
-      if (!isFishModel) setNormalTtsModel('s2.1-pro-free');
-      if (!normalTtsApiKey && apiConfig.fishAudioApiKey) setNormalTtsApiKey(apiConfig.fishAudioApiKey);
-    } else if (id === 'universal' || id === 'custom') {
-      if (isFishModel) setNormalTtsModel('tts-1');
-      if (id === 'universal' && !normalTtsVoice) setNormalTtsVoice('nova');
+    setNormalTtsModel('');
+    normalTtsCatalog.reset();
+    if (id === 'fish-audio' && !normalTtsApiKey && apiConfig.fishAudioApiKey) {
+      setNormalTtsApiKey(apiConfig.fishAudioApiKey);
+    } else if (id === 'universal' && !normalTtsVoice) {
+      setNormalTtsVoice('nova');
+    }
+    if (id === 'universal' || id === 'custom') {
+      normalTtsCatalog.scheduleFetch(normalTtsUrl, normalTtsApiKey, id);
+    }
+  };
+
+  const handleSelectJpEngine = (id: TtsJpProvider) => {
+    if (id === jpTtsProvider) return;
+    setJpTtsProvider(id);
+    setJpTtsModel('');
+    jpTtsCatalog.reset();
+    if (id === 'fish-audio' && !jpTtsApiKey && apiConfig.fishAudioApiKey) {
+      setJpTtsApiKey(apiConfig.fishAudioApiKey);
+    }
+    if (id === 'universal' || id === 'custom') {
+      jpTtsCatalog.scheduleFetch(jpTtsUrl, jpTtsApiKey, id);
     }
   };
 
@@ -358,6 +414,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setActiveTab(initialTab);
   }, [initialTab]);
 
+  useEffect(() => {
+    if (activeTab !== 'voice' || !ttsEnabled) return;
+    if (isJapanese) {
+      if (
+        !autoFetchedTtsRef.current.jp &&
+        jpTtsCatalog.availableModels.length === 0 &&
+        canFetchTtsModels(jpTtsUrl, jpTtsApiKey, jpTtsProvider)
+      ) {
+        autoFetchedTtsRef.current.jp = true;
+        void jpTtsCatalog.fetchNow(jpTtsUrl, jpTtsApiKey, jpTtsProvider);
+      }
+    } else {
+      if (
+        !autoFetchedTtsRef.current.normal &&
+        normalTtsCatalog.availableModels.length === 0 &&
+        canFetchTtsModels(normalTtsUrl, normalTtsApiKey, normalTtsProvider)
+      ) {
+        autoFetchedTtsRef.current.normal = true;
+        void normalTtsCatalog.fetchNow(normalTtsUrl, normalTtsApiKey, normalTtsProvider);
+      }
+    }
+  }, [
+    activeTab,
+    ttsEnabled,
+    isJapanese,
+    jpTtsUrl,
+    jpTtsApiKey,
+    jpTtsProvider,
+    jpTtsCatalog,
+    normalTtsUrl,
+    normalTtsApiKey,
+    normalTtsProvider,
+    normalTtsCatalog,
+  ]);
+
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const current = SETTINGS_TABS.findIndex((t) => t.id === activeTab);
     let next = current;
@@ -370,9 +461,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setActiveTab(SETTINGS_TABS[next].id);
     tabRefs.current[next]?.focus();
   };
-  const normalFishModel = normalTtsModel.startsWith('s2.1') || normalTtsModel.includes('fish-audio')
-    ? normalTtsModel
-    : 's2.1-pro-free';
 
   return (
     <div className="modal-backdrop glass-panel fade-in">
@@ -496,18 +584,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key="jp"
                         variant="jp"
                         provider={jpTtsProvider}
-                        onSelectProvider={(id: TtsJpProvider) => setJpTtsProvider(id)}
+                        onSelectProvider={handleSelectJpEngine}
                         apiKey={jpTtsApiKey}
-                        onApiKeyChange={setJpTtsApiKey}
+                        onApiKeyChange={handleJpTtsApiKeyChange}
                         referenceId={jpTtsReferenceId}
                         onReferenceIdChange={setJpTtsReferenceId}
                         url={jpTtsUrl}
-                        onUrlChange={setJpTtsUrl}
+                        onUrlChange={handleJpTtsUrlChange}
                         voice={jpTtsVoice}
                         onVoiceChange={setJpTtsVoice}
                         model={jpTtsModel}
-                        fishModel={jpTtsModel}
                         onModelChange={setJpTtsModel}
+                        availableModels={jpTtsCatalog.availableModels}
+                        validationStatus={jpTtsCatalog.validationStatus}
+                        validationError={jpTtsCatalog.validationError}
+                        onRefreshModels={() => void jpTtsCatalog.fetchNow(jpTtsUrl, jpTtsApiKey, jpTtsProvider)}
+                        canRefreshModels={canFetchTtsModels(jpTtsUrl, jpTtsApiKey, jpTtsProvider)}
                         isTesting={isTestingAudio === 'jp'}
                         onTest={() => handleTestVoice('jp')}
                         disabled={!ttsEnabled}
@@ -519,16 +611,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         provider={normalTtsProvider}
                         onSelectProvider={handleSelectNormalEngine}
                         apiKey={normalTtsApiKey}
-                        onApiKeyChange={setNormalTtsApiKey}
+                        onApiKeyChange={handleNormalTtsApiKeyChange}
                         referenceId={normalTtsReferenceId}
                         onReferenceIdChange={setNormalTtsReferenceId}
                         url={normalTtsUrl}
-                        onUrlChange={setNormalTtsUrl}
+                        onUrlChange={handleNormalTtsUrlChange}
                         voice={normalTtsVoice}
                         onVoiceChange={setNormalTtsVoice}
                         model={normalTtsModel}
-                        fishModel={normalFishModel}
                         onModelChange={setNormalTtsModel}
+                        availableModels={normalTtsCatalog.availableModels}
+                        validationStatus={normalTtsCatalog.validationStatus}
+                        validationError={normalTtsCatalog.validationError}
+                        onRefreshModels={() => void normalTtsCatalog.fetchNow(normalTtsUrl, normalTtsApiKey, normalTtsProvider)}
+                        canRefreshModels={canFetchTtsModels(normalTtsUrl, normalTtsApiKey, normalTtsProvider)}
                         isTesting={isTestingAudio === 'normal'}
                         onTest={() => handleTestVoice('normal')}
                         disabled={!ttsEnabled}

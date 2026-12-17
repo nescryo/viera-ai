@@ -86,6 +86,13 @@ class TTSService {
       return;
     }
 
+    const ttsSettings = resolveTtsSettings(apiConfig, targetText, persona);
+    if (ttsSettings.isMissingModel) {
+      console.warn(`[Viera TTS] Skipping speech synthesis: no TTS model selected for provider "${ttsSettings.provider}".`);
+      if (onEnd) onEnd();
+      return;
+    }
+
     const sessionToken = this.playbackQueue.startSession(
       () => { if (onStart) onStart(); },
       () => { if (onEnd) onEnd(); }
@@ -93,8 +100,6 @@ class TTSService {
 
     const controller = new AbortController();
     this.activeAbortController = controller;
-
-    const ttsSettings = resolveTtsSettings(apiConfig, targetText, persona);
 
     // If configuration indicates Web Speech or missing API credentials, fall back to Web Speech API
     if (ttsSettings.isFallbackWebSpeech) {
@@ -201,6 +206,8 @@ class TTSService {
 
     const handleChunkEmitted = async (chunk: TtsChunk) => {
       if (controller.signal.aborted) return;
+      const settings = resolveTtsSettings(apiConfig, chunk.text, persona);
+      if (settings.isMissingModel) return;
       try {
         const rawBuffer = await synthesizeUniversalAudio({
           text: chunk.text,
