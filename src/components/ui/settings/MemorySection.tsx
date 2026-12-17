@@ -22,6 +22,7 @@ import {
   type SavedMemoryCategory,
   type SavedMemoryItem
 } from '../../../services/memory/memoryTypes';
+import { Tooltip } from '../Tooltip';
 import './MemorySection.css';
 
 export interface MemorySectionProps {
@@ -345,16 +346,17 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              className="btn btn--secondary memory-add-toggle-btn"
-              onClick={isAdding ? cancelAddForm : openAddForm}
-              disabled={!isAdding && isAtCapacity}
-              title={isAtCapacity ? 'Memory limit reached' : undefined}
-            >
-              <Plus size={15} />
-              <span>Add memory</span>
-            </button>
+            <Tooltip label={isAtCapacity ? 'Memory limit reached' : undefined} placement="top">
+              <button
+                type="button"
+                className="btn btn--secondary memory-add-toggle-btn"
+                onClick={isAdding ? cancelAddForm : openAddForm}
+                disabled={!isAdding && isAtCapacity}
+              >
+                <Plus size={15} />
+                <span>Add memory</span>
+              </button>
+            </Tooltip>
           </div>
 
           {isAdding && (
@@ -547,24 +549,26 @@ export const MemorySection: React.FC<MemorySectionProps> = ({
                     <div className="memory-card-top">
                       <p className="memory-card-content">{item.content}</p>
                       <div className="memory-card-actions">
-                        <button
-                          type="button"
-                          className="memory-icon-btn"
-                          onClick={() => startEdit(item)}
-                          aria-label="Edit memory"
-                          title="Edit"
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="memory-icon-btn is-danger"
-                          onClick={() => onDeleteMemory(item.id)}
-                          aria-label="Delete memory"
-                          title="Delete"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <Tooltip label="Edit" placement="top">
+                          <button
+                            type="button"
+                            className="memory-icon-btn"
+                            onClick={() => startEdit(item)}
+                            aria-label="Edit memory"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip label="Delete" placement="top">
+                          <button
+                            type="button"
+                            className="memory-icon-btn is-danger"
+                            onClick={() => onDeleteMemory(item.id)}
+                            aria-label="Delete memory"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </Tooltip>
                       </div>
                     </div>
 

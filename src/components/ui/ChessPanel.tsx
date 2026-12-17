@@ -26,6 +26,7 @@ import type { MoveLabel } from '../../services/chess/moveReview';
 import { ChessBoard } from './ChessBoard';
 import { ChessNewGameMenu } from './ChessNewGameMenu';
 import { ChessPiece } from './ChessPiece';
+import { Tooltip } from './Tooltip';
 import './ChessPanel.css';
 
 interface ChessPanelProps {
@@ -207,16 +208,17 @@ export const ChessPanel: React.FC<ChessPanelProps> = ({
     <section className="chess-panel" aria-label="Chess game">
       <div className="chess-main">
         <header className="chess-topbar">
-          <button
-            ref={backRef}
-            type="button"
-            className="chess-icon-btn"
-            onClick={() => (isActiveGame ? setConfirm('leave') : onClose())}
-            aria-label="Back to the chat"
-            title="Back"
-          >
-            <ArrowLeft size={20} />
-          </button>
+          <Tooltip label="Back" placement="bottom">
+            <button
+              ref={backRef}
+              type="button"
+              className="chess-icon-btn"
+              onClick={() => (isActiveGame ? setConfirm('leave') : onClose())}
+              aria-label="Back to the chat"
+            >
+              <ArrowLeft size={20} />
+            </button>
+          </Tooltip>
           <div className="chess-title">
             <span className="chess-opponent">{opponentName}</span>
             <span className="chess-turn" role="status" aria-live="polite">{statusText}</span>
@@ -294,15 +296,16 @@ export const ChessPanel: React.FC<ChessPanelProps> = ({
                     />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="chess-icon-btn"
-                  onClick={game.exitReview}
-                  aria-label="Cancel review analysis"
-                  title="Cancel"
-                >
-                  <X size={18} />
-                </button>
+                <Tooltip label="Cancel" placement="top">
+                  <button
+                    type="button"
+                    className="chess-icon-btn"
+                    onClick={game.exitReview}
+                    aria-label="Cancel review analysis"
+                  >
+                    <X size={18} />
+                  </button>
+                </Tooltip>
               </>
             )}
 
@@ -318,38 +321,41 @@ export const ChessPanel: React.FC<ChessPanelProps> = ({
                   )}
                 </div>
                 <div className="chess-review-nav">
-                  <button
-                    type="button"
-                    className="chess-icon-btn chess-icon-btn--sm"
-                    onClick={game.prevReviewMoment}
-                    disabled={game.review.currentIndex === 0}
-                    aria-label="Previous moment"
-                    title="Previous"
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
+                  <Tooltip label="Previous" placement="top">
+                    <button
+                      type="button"
+                      className="chess-icon-btn chess-icon-btn--sm"
+                      onClick={game.prevReviewMoment}
+                      disabled={game.review.currentIndex === 0}
+                      aria-label="Previous moment"
+                    >
+                      <ChevronLeft size={18} />
+                    </button>
+                  </Tooltip>
                   <span className="chess-review-counter" aria-live="polite">
                     {game.review.currentIndex + 1}/{game.review.moments.length}
                   </span>
-                  <button
-                    type="button"
-                    className="chess-icon-btn chess-icon-btn--sm"
-                    onClick={game.nextReviewMoment}
-                    disabled={game.review.currentIndex >= game.review.moments.length - 1}
-                    aria-label="Next moment"
-                    title="Next"
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-                  <button
-                    type="button"
-                    className="chess-icon-btn chess-icon-btn--sm"
-                    onClick={game.exitReview}
-                    aria-label="Exit review"
-                    title="Exit review"
-                  >
-                    <X size={18} />
-                  </button>
+                  <Tooltip label="Next" placement="top">
+                    <button
+                      type="button"
+                      className="chess-icon-btn chess-icon-btn--sm"
+                      onClick={game.nextReviewMoment}
+                      disabled={game.review.currentIndex >= game.review.moments.length - 1}
+                      aria-label="Next moment"
+                    >
+                      <ChevronRight size={18} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label="Exit review" placement="top">
+                    <button
+                      type="button"
+                      className="chess-icon-btn chess-icon-btn--sm"
+                      onClick={game.exitReview}
+                      aria-label="Exit review"
+                    >
+                      <X size={18} />
+                    </button>
+                  </Tooltip>
                 </div>
               </>
             )}
@@ -359,62 +365,67 @@ export const ChessPanel: React.FC<ChessPanelProps> = ({
                 <span className="chess-review-status">
                   {game.review.errorMessage ?? 'Move review unavailable.'}
                 </span>
-                <button
-                  type="button"
-                  className="chess-icon-btn chess-icon-btn--sm"
-                  onClick={game.exitReview}
-                  aria-label="Close review message"
-                  title="Close"
-                >
-                  <X size={18} />
-                </button>
+                <Tooltip label="Close" placement="top">
+                  <button
+                    type="button"
+                    className="chess-icon-btn chess-icon-btn--sm"
+                    onClick={game.exitReview}
+                    aria-label="Close review message"
+                  >
+                    <X size={18} />
+                  </button>
+                </Tooltip>
               </>
             )}
           </div>
         ) : (
           <div className="chess-toolbar">
-            <button
-              type="button"
-              className="chess-icon-btn"
-              onClick={() => { game.undo(); setSelected(null); setPendingPromotion(null); }}
-              disabled={!game.canUndo}
-              aria-label="Undo your last move"
-              title="Undo"
-            >
-              <Undo2 size={20} />
-            </button>
-            <button
-              type="button"
-              className="chess-icon-btn"
-              onClick={() => { setPendingPromotion(null); setConfirm('resign'); }}
-              disabled={game.status === 'finished'}
-              aria-label="Resign"
-              title="Resign"
-            >
-              <Flag size={20} />
-            </button>
+            <Tooltip label="Undo" placement="top">
+              <button
+                type="button"
+                className="chess-icon-btn"
+                onClick={() => { game.undo(); setSelected(null); setPendingPromotion(null); }}
+                disabled={!game.canUndo}
+                aria-label="Undo your last move"
+              >
+                <Undo2 size={20} />
+              </button>
+            </Tooltip>
+            <Tooltip label="Resign" placement="top">
+              <button
+                type="button"
+                className="chess-icon-btn"
+                onClick={() => { setPendingPromotion(null); setConfirm('resign'); }}
+                disabled={game.status === 'finished'}
+                aria-label="Resign"
+              >
+                <Flag size={20} />
+              </button>
+            </Tooltip>
             <ChessNewGameMenu onStart={startNewGame} />
-            <button
-              type="button"
-              className="chess-icon-btn"
-              onClick={() => setShowMoves((open) => !open)}
-              aria-expanded={showMoves}
-              aria-controls="chess-moves"
-              aria-label="Move list"
-              title="Moves"
-            >
-              <ListOrdered size={20} />
-            </button>
-            <button
-              type="button"
-              className="chess-icon-btn"
-              onClick={handleStartReview}
-              disabled={!game.canReview}
-              aria-label="Review your moves"
-              title="Review moves"
-            >
-              <ScanSearch size={20} />
-            </button>
+            <Tooltip label="Moves" placement="top">
+              <button
+                type="button"
+                className="chess-icon-btn"
+                onClick={() => setShowMoves((open) => !open)}
+                aria-expanded={showMoves}
+                aria-controls="chess-moves"
+                aria-label="Move list"
+              >
+                <ListOrdered size={20} />
+              </button>
+            </Tooltip>
+            <Tooltip label="Review moves" placement="top">
+              <button
+                type="button"
+                className="chess-icon-btn"
+                onClick={handleStartReview}
+                disabled={!game.canReview}
+                aria-label="Review your moves"
+              >
+                <ScanSearch size={20} />
+              </button>
+            </Tooltip>
           </div>
         )}
 
@@ -499,15 +510,16 @@ export const ChessPanel: React.FC<ChessPanelProps> = ({
               aria-label={`Message ${opponentName}`}
               autoComplete="off"
             />
-            <button
-              type="submit"
-              className="chess-icon-btn"
-              disabled={isAnalyzingReview || !chatText.trim()}
-              aria-label="Send message"
-              title="Send"
-            >
-              <Send size={18} />
-            </button>
+            <Tooltip label="Send" placement="top">
+              <button
+                type="submit"
+                className="chess-icon-btn"
+                disabled={isAnalyzingReview || !chatText.trim()}
+                aria-label="Send message"
+              >
+                <Send size={18} />
+              </button>
+            </Tooltip>
           </form>
         </div>
       )}

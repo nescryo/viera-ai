@@ -16,6 +16,7 @@ import {
   isKnownFishAudioModel
 } from '../../../data/ttsModels';
 import { Select, type SelectOption } from '../forms/Select';
+import { Tooltip } from '../Tooltip';
 import type { ValidationStatus } from './AiSection';
 
 type VoiceVariant = 'normal' | 'jp';
@@ -372,16 +373,17 @@ export const VoiceEngineFields: React.FC<VoiceEngineFieldsProps> = ({
       )}
 
       <div className="tts-test-preview-bar">
-        <button
-          type="button"
-          className={`tts-test-btn ${isTesting ? 'testing' : ''}`}
-          onClick={onTest}
-          disabled={disabled || (!isTesting && isMissingModel)}
-          title={!isTesting && isMissingModel ? 'Select a model first' : undefined}
-        >
-          {isTesting ? <Square size={14} /> : <Play size={14} />}
-          <span>{isTesting ? 'Stop' : 'Play sample'}</span>
-        </button>
+        <Tooltip label={!isTesting && isMissingModel ? 'Select a model first' : undefined} placement="top">
+          <button
+            type="button"
+            className={`tts-test-btn ${isTesting ? 'testing' : ''}`}
+            onClick={onTest}
+            disabled={disabled || (!isTesting && isMissingModel)}
+          >
+            {isTesting ? <Square size={14} /> : <Play size={14} />}
+            <span>{isTesting ? 'Stop' : 'Play sample'}</span>
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

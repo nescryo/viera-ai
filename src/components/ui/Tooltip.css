@@ -1,0 +1,86 @@
+.tooltip-trigger {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+/* Disabled buttons don't emit pointer events, so let the wrapper receive hover for hints. */
+.tooltip-trigger--active > :disabled {
+  pointer-events: none;
+}
+
+.tooltip-trigger--active:has(> :disabled) {
+  cursor: not-allowed;
+}
+
+.viera-tooltip {
+  position: fixed;
+  z-index: 10050;
+  pointer-events: none;
+  user-select: none;
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(24, 32, 62, 0.92) 0%, rgba(14, 19, 38, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(165, 180, 252, 0.24);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.48),
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--text-normal);
+  font-family: var(--font-main);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  max-width: min(260px, calc(100vw - 24px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.viera-tooltip.is-positioned {
+  visibility: visible;
+}
+
+.viera-tooltip.is-positioned.is-bottom {
+  animation: vieraTooltipInBottom 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.viera-tooltip.is-positioned.is-top {
+  animation: vieraTooltipInTop 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes vieraTooltipInBottom {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vieraTooltipInTop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viera-tooltip.is-positioned,
+  .viera-tooltip.is-positioned.is-bottom,
+  .viera-tooltip.is-positioned.is-top {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

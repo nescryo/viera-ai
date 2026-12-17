@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Smile } from 'lucide-react';
+import { Tooltip } from './Tooltip';
 import {
   EMOTION_REGISTRY,
   MODIFIER_REGISTRY,
@@ -72,18 +73,19 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
 
   return (
     <div className="expression-menu-container" ref={menuRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`icon-btn expression-trigger-btn ${isOpen ? 'active' : ''}`}
-        onClick={() => setIsOpen((prev) => !prev)}
-        aria-expanded={isOpen}
-        aria-haspopup="true"
-        aria-label="Open expressions menu"
-        title="Expressions"
-      >
-        <Smile size={23} strokeWidth={2} />
-      </button>
+      <Tooltip label="Expressions" placement="bottom" disabled={isOpen}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={`icon-btn expression-trigger-btn ${isOpen ? 'active' : ''}`}
+          onClick={() => setIsOpen((prev) => !prev)}
+          aria-expanded={isOpen}
+          aria-haspopup="true"
+          aria-label="Open expressions menu"
+        >
+          <Smile size={23} strokeWidth={2} />
+        </button>
+      </Tooltip>
 
       {isOpen && (
         <div className="expression-dropdown-card">

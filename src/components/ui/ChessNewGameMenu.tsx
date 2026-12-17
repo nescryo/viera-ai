@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Color } from 'chess.js';
 import { RotateCcw } from 'lucide-react';
+import { Tooltip } from './Tooltip';
 
 interface ChessNewGameMenuProps {
   /** Called with the chosen color. "Random" is resolved before this is called. */
@@ -45,17 +46,18 @@ export const ChessNewGameMenu: React.FC<ChessNewGameMenuProps> = ({ onStart, var
   return (
     <div ref={rootRef} className="chess-newgame">
       {variant === 'icon' ? (
-        <button
-          type="button"
-          className="chess-icon-btn"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label="Start a new game"
-          title="New game"
-          onClick={() => setOpen((value) => !value)}
-        >
-          <RotateCcw size={20} />
-        </button>
+        <Tooltip label="New game" placement="top" disabled={open}>
+          <button
+            type="button"
+            className="chess-icon-btn"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label="Start a new game"
+            onClick={() => setOpen((value) => !value)}
+          >
+            <RotateCcw size={20} />
+          </button>
+        </Tooltip>
       ) : (
         <button
           type="button"

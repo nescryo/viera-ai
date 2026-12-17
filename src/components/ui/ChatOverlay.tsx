@@ -5,6 +5,7 @@ import {
   Mic, MicOff, MessageCircle, MessageCircleOff
 } from 'lucide-react';
 import { soundService } from '../../services/soundService';
+import { Tooltip } from './Tooltip';
 
 interface ChatOverlayProps {
   messages: ChatMessage[];
@@ -88,33 +89,36 @@ const ChatMessageItem: React.FC<{
         {isAI && (
           <div className="chat-actions">
             {ttsEnabled && (
-              <button 
-                className={`chat-action-btn ${isCurrentlySpeaking ? 'speaking-active' : ''}`}
-                onClick={() => isCurrentlySpeaking ? onStopSpeaking() : onSpeakMessage(msg)}
-                title={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
-                aria-label={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
-              >
-                {isCurrentlySpeaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
-              </button>
+              <Tooltip label={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"} placement="top">
+                <button 
+                  className={`chat-action-btn ${isCurrentlySpeaking ? 'speaking-active' : ''}`}
+                  onClick={() => isCurrentlySpeaking ? onStopSpeaking() : onSpeakMessage(msg)}
+                  aria-label={isCurrentlySpeaking ? "Stop Speaking" : "Listen to Voice"}
+                >
+                  {isCurrentlySpeaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                </button>
+              </Tooltip>
             )}
 
-            <button 
-              className="chat-action-btn" 
-              onClick={() => onCopy(msg.id, msg.text)}
-              title="Copy text"
-              aria-label="Copy text to clipboard"
-            >
-              {copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />}
-            </button>
+            <Tooltip label="Copy text" placement="top">
+              <button 
+                className="chat-action-btn" 
+                onClick={() => onCopy(msg.id, msg.text)}
+                aria-label="Copy text to clipboard"
+              >
+                {copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />}
+              </button>
+            </Tooltip>
 
-            <button 
-              className="chat-action-btn"
-              onClick={onRegenerateResponse}
-              title="Regenerate response"
-              aria-label="Regenerate response"
-            >
-              <RotateCcw size={15} />
-            </button>
+            <Tooltip label="Regenerate response" placement="top">
+              <button 
+                className="chat-action-btn"
+                onClick={onRegenerateResponse}
+                aria-label="Regenerate response"
+              >
+                <RotateCcw size={15} />
+              </button>
+            </Tooltip>
           </div>
         )}
       </div>
@@ -269,26 +273,28 @@ export const ChatOverlay: React.FC<ChatOverlayProps> = React.memo(({
       )}
 
       <form onSubmit={handleSubmit} className="chat-input-form">
-        <button
-          type="button"
-          className="feed-toggle-btn"
-          onClick={() => setIsFeedHidden((prev) => !prev)}
-          aria-pressed={isFeedHidden}
-          title={isFeedHidden ? 'Show messages' : 'Hide messages'}
-          aria-label={isFeedHidden ? 'Show messages' : 'Hide messages'}
-        >
-          {isFeedHidden ? <MessageCircle size={17} /> : <MessageCircleOff size={17} />}
-        </button>
+        <Tooltip label={isFeedHidden ? 'Show messages' : 'Hide messages'} placement="top">
+          <button
+            type="button"
+            className="feed-toggle-btn"
+            onClick={() => setIsFeedHidden((prev) => !prev)}
+            aria-pressed={isFeedHidden}
+            aria-label={isFeedHidden ? 'Show messages' : 'Hide messages'}
+          >
+            {isFeedHidden ? <MessageCircle size={17} /> : <MessageCircleOff size={17} />}
+          </button>
+        </Tooltip>
 
-        <button 
-          type="button" 
-          className={`mic-btn ${isRecording ? 'recording' : ''}`}
-          onClick={toggleRecording}
-          title={isRecording ? "Listening... Click to stop" : "Voice Speech Input"}
-          aria-label={isRecording ? "Stop recording voice" : "Start voice speech input"}
-        >
-          {isRecording ? <MicOff size={18} /> : <Mic size={18} />}
-        </button>
+        <Tooltip label={isRecording ? "Listening... Click to stop" : "Voice Speech Input"} placement="top">
+          <button 
+            type="button" 
+            className={`mic-btn ${isRecording ? 'recording' : ''}`}
+            onClick={toggleRecording}
+            aria-label={isRecording ? "Stop recording voice" : "Start voice speech input"}
+          >
+            {isRecording ? <MicOff size={18} /> : <Mic size={18} />}
+          </button>
+        </Tooltip>
 
         <input
           type="text"
@@ -300,15 +306,16 @@ export const ChatOverlay: React.FC<ChatOverlayProps> = React.memo(({
           aria-label={`Message input for ${currentPersona.name}`}
         />
 
-        <button 
-          type="submit" 
-          disabled={!inputText.trim() || isLoading}
-          className="send-btn"
-          title="Send message"
-          aria-label="Send message"
-        >
-          <Send size={18} />
-        </button>
+        <Tooltip label="Send message" placement="top">
+          <button 
+            type="submit" 
+            disabled={!inputText.trim() || isLoading}
+            className="send-btn"
+            aria-label="Send message"
+          >
+            <Send size={18} />
+          </button>
+        </Tooltip>
       </form>
     </div>
   );
