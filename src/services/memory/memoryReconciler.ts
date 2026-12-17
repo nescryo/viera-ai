@@ -545,43 +545,6 @@ export function reconcileMemoryOperations(
 }
 
 /**
- * Reverts only the items added, updated, or deleted by `batch`, preserving any concurrent
- * manual or automatic changes to unrelated memories made after the batch was applied.
- */
-export function revertMemoryMutationBatch(
-  currentAllItems: readonly SavedMemoryItem[],
-  batch: MemoryMutationBatch,
-  undoTimestamp?: number
-): SavedMemoryItem[] {
-  const effectiveUndoTs = undoTimestamp ?? Math.max(Date.now(), batch.timestamp + 1);
-  const addedIdSet = new Set(batch.addedIds);
-  const restoredById = new Map<string, SavedMemoryItem>(
-    batch.previousAffectedItems.map((prev) => [
-      prev.id,
-      { ...prev, updatedAt: Math.max(prev.updatedAt, effectiveUndoTs) },
-    ])
-  );
-
-  const nextItems: SavedMemoryItem[] = [];
-  for (const item of currentAllItems) {
-    if (addedIdSet.has(item.id)) continue;
-    const restored = restoredById.get(item.id);
-    if (restored) {
-      nextItems.push(restored);
-      restoredById.delete(item.id);
-    } else {
-      nextItems.push({ ...item });
-    }
-  }
-
-  for (const restored of restoredById.values()) {
-    nextItems.push(restored);
-  }
-
-  return nextItems.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
-}
-
-/**
  * Computes the dynamic Saved Memory prompt token cap from the active model's `totalBudget`.
  * Scales smoothly from small local models (~400-600 tokens) up to large cloud models (max 2,000).
  */
@@ -665,53 +628,4 @@ export function formatSavedMemoriesForPrompt(
   return includeFooter
     ? [header, ...selectedLines, footer].join('\n')
     : [header, ...selectedLines].join('\n');
-}
-
-function truncatePreview(text: string, maxChars = 72): string {
-  const clean = text.trim().replace(/\s+/g, ' ');
-  if (clean.length <= maxChars) return clean;
-  return `${truncateSafely(clean, maxChars - 3)}...`;
-}
-
-/**
- * Produces a concise human-readable toast description summarizing a `MemoryMutationBatch`.
- */
-export function summarizeMutationBatch(batch: MemoryMutationBatch): string {
-  const ops = batch.appliedOps;
-  if (ops.length === 0) return 'Memory updated';
-
-  if (ops.length === 1) {
-    const only = ops[0];
-    if (only.op === 'add') {
-      return `Remembered: "${truncatePreview(only.content)}"`;
-    }
-    if (only.op === 'update') {
-      return `Updated memory: "${truncatePreview(only.content)}"`;
-    }
-    return 'Forgot 1 memory';
-  }
-
-  let added = 0;
-  let updated = 0;
-  let deleted = 0;
-  const opPriority: Record<MemoryOperation['op'], number> = {
-    delete: 0,
-    update: 1,
-    add: 2,
-  };
-  const orderedOps = [...ops].sort((a, b) => opPriority[a.op] - opPriority[b.op]);
-
-  for (const op of orderedOps) {
-    if (op.op === 'add') added += 1;
-    else if (op.op === 'update') updated += 1;
-    else if (op.op === 'delete') deleted += 1;
-  }
-
-  const parts: string[] = [];
-  if (added > 0) parts.push(`remembered ${added} ${added === 1 ? 'memory' : 'memories'}`);
-  if (updated > 0) parts.push(`updated ${updated} ${updated === 1 ? 'memory' : 'memories'}`);
-  if (deleted > 0) parts.push(`forgot ${deleted} ${deleted === 1 ? 'memory' : 'memories'}`);
-
-  const summary = parts.join(', ');
-  return summary.charAt(0).toUpperCase() + summary.slice(1);
 }

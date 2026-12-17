@@ -7,8 +7,6 @@ import {
   parseMemoryExtractorResponse,
   reconcileMemoryOperations,
   resolveSavedMemoryTokenCap,
-  revertMemoryMutationBatch,
-  summarizeMutationBatch,
 } from '../src/services/memory/memoryReconciler';
 import {
   MAX_MEMORY_ITEM_CHARS,
@@ -392,63 +390,6 @@ describe('reconcileMemoryOperations', () => {
   });
 });
 
-describe('revertMemoryMutationBatch', () => {
-  it('reverts batch add, update, and delete while preserving concurrent additions, edits, and deletions', () => {
-    let idSeq = 0;
-    const createId = () => `batch-id-${++idSeq}`;
-    const initial = [
-      makeMemory('orig-update', 'Drinks latte every morning', { updatedAt: 100 }),
-      makeMemory('orig-delete', 'Plays Valorant on weekends', { updatedAt: 100 }),
-      makeMemory('unrelated-keep', 'Prefers dark mode', { updatedAt: 100 }),
-      makeMemory('unrelated-delete-later', 'Lives in Jakarta', { updatedAt: 100 }),
-    ];
-
-    const reconciled = reconcileMemoryOperations(
-      initial,
-      'deepseek-chan',
-      [
-        { op: 'add', category: 'profile', content: 'Prefers to be called Ari' },
-        { op: 'update', id: 'orig-update', content: 'Drinks black coffee without sugar' },
-        { op: 'delete', id: 'orig-delete' },
-      ],
-      { now: 5_000, createId }
-    );
-
-    expect(reconciled.batch).not.toBeNull();
-    const batch = reconciled.batch!;
-
-    // Simulate concurrent changes before Undo is clicked:
-    // 1. User manually adds a new memory
-    // 2. User manually deletes 'unrelated-delete-later'
-    // 3. User manually edits 'unrelated-keep'
-    const afterConcurrentChanges: SavedMemoryItem[] = [
-      ...reconciled.nextAllItems
-        .filter((item) => item.id !== 'unrelated-delete-later')
-        .map((item) =>
-          item.id === 'unrelated-keep'
-            ? { ...item, content: 'Prefers OLED dark mode', updatedAt: 6_000 }
-            : item
-        ),
-      makeMemory('manual-added', 'Uses NeoVim for TypeScript', { updatedAt: 6_500 }),
-    ];
-
-    const reverted = revertMemoryMutationBatch(afterConcurrentChanges, batch, 7_000);
-    const byId = new Map(reverted.map((item) => [item.id, item]));
-
-    // Batch addition removed, batch update & delete restored with bumped timestamp
-    expect(byId.has('batch-id-1')).toBe(false);
-    expect(byId.get('orig-update')?.content).toBe('Drinks latte every morning');
-    expect(byId.get('orig-update')?.updatedAt).toBe(7_000);
-    expect(byId.get('orig-delete')?.content).toBe('Plays Valorant on weekends');
-    expect(byId.get('orig-delete')?.updatedAt).toBe(7_000);
-
-    // Concurrent changes are intact
-    expect(byId.get('manual-added')?.content).toBe('Uses NeoVim for TypeScript');
-    expect(byId.get('unrelated-keep')?.content).toBe('Prefers OLED dark mode');
-    expect(byId.has('unrelated-delete-later')).toBe(false);
-  });
-});
-
 describe('resolveSavedMemoryTokenCap', () => {
   it('scales dynamically from small local models to large cloud models', () => {
     expect(resolveSavedMemoryTokenCap(2_000)).toBe(300);
@@ -503,45 +444,5 @@ describe('formatSavedMemoriesForPrompt', () => {
     const tight = formatSavedMemoriesForPrompt(items, 'Ari', tightBudget, 1, now);
     expect(tight).toContain('Always reply concisely in Indonesian');
     expect(estimateTextTokens(tight)).toBeLessThanOrEqual(tightBudget);
-  });
-});
-
-describe('summarizeMutationBatch', () => {
-  it('formats single and multi-operation toast summaries concisely', () => {
-    expect(
-      summarizeMutationBatch({
-        batchId: 'b1',
-        appliedOps: [{ op: 'add', category: 'preference', content: 'Prefers black coffee' }],
-        addedIds: ['m-new'],
-        previousAffectedItems: [],
-        deletedIds: [],
-        timestamp: 1,
-      })
-    ).toBe('Remembered: "Prefers black coffee"');
-
-    expect(
-      summarizeMutationBatch({
-        batchId: 'b2',
-        appliedOps: [
-          { op: 'update', id: 'm1', content: 'Updated fact' },
-          { op: 'delete', id: 'm2' },
-        ],
-        addedIds: [],
-        previousAffectedItems: [],
-        deletedIds: ['m2'],
-        timestamp: 2,
-      })
-    ).toBe('Updated 1 memory, forgot 1 memory');
-
-    expect(
-      summarizeMutationBatch({
-        batchId: 'b3',
-        appliedOps: [{ op: 'delete', id: 'm1' }],
-        addedIds: [],
-        previousAffectedItems: [],
-        deletedIds: ['m1'],
-        timestamp: 3,
-      })
-    ).toBe('Forgot 1 memory');
   });
 });

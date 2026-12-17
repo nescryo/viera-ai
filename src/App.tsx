@@ -26,7 +26,6 @@ import { getSession, getSessions } from './services/historyService';
 import { soundService } from './services/soundService';
 import { shouldEvaluateTurnForMemory } from './services/memory/memoryGate';
 import { extractSavedMemoryOperations } from './services/memory/memoryExtractor';
-import { summarizeMutationBatch } from './services/memory/memoryReconciler';
 import { resolveLastInteractionTimestamp } from './services/memory/timeContext';
 import {
   buildPastSessionsIndexPromptBlock,
@@ -205,7 +204,6 @@ export function App() {
     deleteMemory,
     clearCharacterMemories,
     applyExtractedOperations,
-    undoMutationBatch,
   } = useSavedMemories(userProfile?.id, currentPersona.id, cloudSyncEnabled, handleSyncError);
 
   const savedMemoriesRef = useRef(savedMemories);
@@ -659,25 +657,7 @@ export function App() {
                 ) {
                   return;
                 }
-                const batch = applyExtractedOperations(ops, targetSessionId);
-                if (!batch) return;
-                addToast('info', 'Memory updated', summarizeMutationBatch(batch), {
-                  durationMs: 7000,
-                  actions: [
-                    {
-                      label: 'Undo',
-                      onClick: () => {
-                        if (activeMemoryContextRef.current.userId !== targetUserId) return;
-                        undoMutationBatch(batch);
-                        addToast('success', 'Memory restored', 'Reverted the recent memory update.');
-                      },
-                    },
-                    {
-                      label: 'Manage',
-                      onClick: () => openSettings('memory'),
-                    },
-                  ],
-                });
+                applyExtractedOperations(ops, targetSessionId);
               })
               .finally(() => {
                 extractingMemoriesRef.current.delete(targetSessionId);

@@ -2,10 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { GUEST_USER_ID } from '../services/authService';
 import * as memoryStorage from '../services/memory/memoryStorageService';
 import * as memorySync from '../services/memory/memorySyncService';
-import {
-  reconcileMemoryOperations,
-  revertMemoryMutationBatch,
-} from '../services/memory/memoryReconciler';
+import { reconcileMemoryOperations } from '../services/memory/memoryReconciler';
 import {
   DEFAULT_MEMORY_SETTINGS,
   MAX_MEMORY_ITEM_CHARS,
@@ -39,7 +36,7 @@ function normalizeManualContent(raw: string): string {
 }
 
 /**
- * Saved Memories state, CRUD, undo rollback, and opt-in Supabase cloud sync for the active user and character.
+ * Saved Memories state, CRUD, and opt-in Supabase cloud sync for the active user and character.
  * Persists the user's full cross-character collection in localStorage while exposing the active character's view.
  */
 export function useSavedMemories(
@@ -219,38 +216,6 @@ export function useSavedMemories(
     [userId, characterId, commitAllMemories]
   );
 
-  const undoMutationBatch = useCallback(
-    (batch: MemoryMutationBatch) => {
-      if (!userId) return;
-      const undoTimestamp = Math.max(Date.now(), batch.timestamp + 1);
-      const restored = revertMemoryMutationBatch(allMemoriesRef.current, batch, undoTimestamp);
-
-      if (userId !== GUEST_USER_ID) {
-        // Cancel any pending cloud tombstones for memories that Undo just restored
-        if (batch.deletedIds.length > 0) {
-          memorySync.clearMemoryTombstones(userId, batch.deletedIds);
-        }
-
-        // Force restored items (previously deleted or updated) to re-push with bumped updatedAt
-        for (const prev of batch.previousAffectedItems) {
-          pushedAtRef.current.delete(prev.id);
-        }
-
-        // If any newly added items from this batch had already been pushed before Undo, tombstone them remotely
-        const addedAlreadyPushed = batch.addedIds.filter((id) => pushedAtRef.current.has(id));
-        if (addedAlreadyPushed.length > 0) {
-          memorySync.addMemoryTombstones(userId, addedAlreadyPushed, undoTimestamp);
-          for (const id of addedAlreadyPushed) {
-            pushedAtRef.current.delete(id);
-          }
-        }
-      }
-
-      commitAllMemories(restored);
-    },
-    [userId, commitAllMemories]
-  );
-
   // Pull remote saved memories on sign-in / sync enable
   useEffect(() => {
     pushedAtRef.current = new Map();
@@ -337,6 +302,5 @@ export function useSavedMemories(
     deleteMemory,
     clearCharacterMemories,
     applyExtractedOperations,
-    undoMutationBatch,
   };
 }
