@@ -563,17 +563,19 @@ When conversing casually or acting as an assistant, speak directly without narra
 Whenever your response naturally includes physical actions, gestures, or brief scene descriptions, wrap ONLY those narrative parts inside <narrative>...</narrative> tags ${separationReason}.
 
 Structure:
-Spoken dialogue <narrative>Optional physical action or scene description.</narrative> Spoken dialogue.
+Spoken dialogue <narrative>Optional physical action or scene description in the same language.</narrative> Spoken dialogue.
 
 Guidelines:
 - Keep spoken dialogue cleanly outside <narrative> tags.
+- Always write <narrative>...</narrative> in the same language as the visible dialogue (never switch to English when replying in another language).
+- Describe only your own actions or the shared scene (never refer to yourself as "you" or narrate the user's actions).
 - Narrative tags are completely optional; never force them during direct answers, technical explanations, or casual dialogue.`;
   }
 
   if (apiConfig.ttsEnabled !== false && apiConfig.ttsMode === 'japanese-dub') {
     const narrativeGuideline = omitNarrativePrompt
       ? '- Keep <ja>...</ja> strictly to plain spoken Japanese (no stage directions, markdown, tables, or code blocks inside <ja>); for technical replies with code, omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>.'
-      : '- Keep <ja>...</ja> strictly to plain spoken Japanese (no <narrative> tags, stage directions, markdown, tables, or code blocks inside <ja>).\n- Place any optional <narrative>...</narrative> actions, formatting, tables, or code blocks only after </ja>; for technical replies with code, omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>.';
+      : '- Keep <ja>...</ja> strictly to plain spoken Japanese (no <narrative> tags, stage directions, markdown, tables, or code blocks inside <ja>).\n- Place any optional <narrative>...</narrative> actions (written in the user\'s language to match the visible reply), formatting, tables, or code blocks only after </ja>; for technical replies with code, omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>.';
     const narrativeStructureLine = omitNarrativePrompt
       ? ''
       : `\n[optional-emotion] <ja>日本語のセリフ</ja> <narrative>Optional action in the user's language.</narrative> Matching reply in the user's language.`;

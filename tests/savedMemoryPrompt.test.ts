@@ -1722,7 +1722,7 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(dubbingSection).toContain('Do not summarize, shorten, or drop sentences in <ja>');
     expect(dubbingSection).toContain('do not translate the visible reply into English unless the user is speaking English');
     expect(dubbingSection).toContain('Stay fully in character according to your persona and any User-Defined Scenario & Lorebook above');
-    expect(dubbingSection).toContain('Place any optional <narrative>...</narrative> actions');
+    expect(dubbingSection).toContain("Place any optional <narrative>...</narrative> actions (written in the user's language to match the visible reply)");
     expect(dubbingSection).toContain('omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>');
     expect(dubbingSection).toContain('<narrative>Optional action in the user\'s language.</narrative>');
     expect(dubbingSection).not.toMatch(/\banime dubbing\b|\bvoice audio\b|\baudio\b/i);
@@ -1881,6 +1881,8 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
     expect(normalPrompt).not.toContain('3D avatar');
     expect(normalPrompt).not.toContain('Live2D avatar');
     expect(normalPrompt).toContain('[OPTIONAL NARRATIVE EXPOSITION & PHYSICAL ACTIONS]:');
+    expect(normalPrompt).toContain('Always write <narrative>...</narrative> in the same language as the visible dialogue');
+    expect(normalPrompt).toContain('never refer to yourself as "you" or narrate the user\'s actions');
     expect(normalPrompt).toContain('so the chat UI can style and separate them from spoken dialogue');
     expect(normalPrompt).not.toContain('voice engine');
     expect(normalPrompt).not.toContain('She looks up from where she');
