@@ -657,7 +657,7 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
       recalledBlock
     );
 
-    const dubbingIdx = promptWithRecall.indexOf('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:');
+    const dubbingIdx = promptWithRecall.indexOf('[DUAL-LANGUAGE OUTPUT (JAPANESE + USER LANGUAGE)]:');
     const recallIdx = promptWithRecall.indexOf('[RECALLED PAST CONVERSATIONS (ON-DEMAND)]:');
     expect(dubbingIdx).toBeGreaterThan(-1);
     expect(recallIdx).toBeGreaterThan(dubbingIdx);
@@ -1701,8 +1701,8 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
       sampleUser
     );
 
-    expect(disabledPrompt).not.toContain('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:');
-    expect(enabledPrompt).toContain('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:');
+    expect(disabledPrompt).not.toContain('[DUAL-LANGUAGE OUTPUT (JAPANESE + USER LANGUAGE)]:');
+    expect(enabledPrompt).toContain('[DUAL-LANGUAGE OUTPUT (JAPANESE + USER LANGUAGE)]:');
   });
 
   it('keeps japanese-dub chat text in the user language without overriding persona or narrative tags', () => {
@@ -1712,14 +1712,20 @@ describe('sendStreamingChatMessage Saved Memory forwarding', () => {
       sampleUser
     );
     const dubbingSection = prompt.slice(
-      prompt.indexOf('[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:')
+      prompt.indexOf('[DUAL-LANGUAGE OUTPUT (JAPANESE + USER LANGUAGE)]:')
     );
 
-    expect(dubbingSection).toContain("the visible chat text stays in the user's language");
-    expect(dubbingSection).toContain('do not translate the visible chat text into English unless the user is speaking English');
+    expect(dubbingSection).toContain('written strictly in Japanese (日本語: Hiragana, Katakana, and Kanji');
+
+    expect(dubbingSection).toContain("matching reply in the user's language");
+    expect(dubbingSection).toContain('faithful 1-to-1 counterparts in the same order');
+    expect(dubbingSection).toContain('Do not summarize, shorten, or drop sentences in <ja>');
+    expect(dubbingSection).toContain('do not translate the visible reply into English unless the user is speaking English');
     expect(dubbingSection).toContain('Stay fully in character according to your persona and any User-Defined Scenario & Lorebook above');
     expect(dubbingSection).toContain('Place any optional <narrative>...</narrative> actions');
+    expect(dubbingSection).toContain('omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>');
     expect(dubbingSection).toContain('<narrative>Optional action in the user\'s language.</narrative>');
+    expect(dubbingSection).not.toMatch(/\banime dubbing\b|\bvoice audio\b|\baudio\b/i);
     expect(dubbingSection).not.toContain('subtitle in English');
     expect(dubbingSection).not.toContain('Maintain a polite, calm, efficient, and warm demeanor');
     expect(dubbingSection).not.toContain('*nods gently*');

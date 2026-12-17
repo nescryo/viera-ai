@@ -572,24 +572,24 @@ Guidelines:
 
   if (apiConfig.ttsEnabled !== false && apiConfig.ttsMode === 'japanese-dub') {
     const narrativeGuideline = omitNarrativePrompt
-      ? '- Keep the <ja>...</ja> block strictly for clean spoken Japanese audio (no stage directions, markdown, or code blocks inside <ja>).'
-      : '- Keep the <ja>...</ja> block strictly for clean spoken Japanese audio (no <narrative> tags, stage directions, markdown, or code blocks inside <ja>).\n- Place any optional <narrative>...</narrative> actions, formatting, or code blocks only in the visible chat text after </ja>.';
+      ? '- Keep <ja>...</ja> strictly to plain spoken Japanese (no stage directions, markdown, tables, or code blocks inside <ja>); for technical replies with code, omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>.'
+      : '- Keep <ja>...</ja> strictly to plain spoken Japanese (no <narrative> tags, stage directions, markdown, tables, or code blocks inside <ja>).\n- Place any optional <narrative>...</narrative> actions, formatting, tables, or code blocks only after </ja>; for technical replies with code, omit raw code syntax from <ja> while still covering every non-code explanation point naturally in <ja>.';
     const narrativeStructureLine = omitNarrativePrompt
       ? ''
-      : `\n[optional-emotion] <ja>Spoken Japanese dialogue</ja> <narrative>Optional action in the user's language.</narrative> Matching chat text in the user's language.`;
+      : `\n[optional-emotion] <ja>日本語のセリフ</ja> <narrative>Optional action in the user's language.</narrative> Matching reply in the user's language.`;
 
-    systemPrompt += `\n\n[JAPANESE ANIME DUBBING & SUBTITLE SYNCHRONIZATION]:
-Your voice audio is spoken in natural Japanese, while the visible chat text stays in the user's language.
-Whenever you respond, write your spoken Japanese voice line inside <ja>...</ja> tags first, followed immediately by the matching chat text in the same language the user is writing in (or the language specified by your Lorebook or Saved Memories).
+    systemPrompt += `\n\n[DUAL-LANGUAGE OUTPUT (JAPANESE + USER LANGUAGE)]:
+Always output two back-to-back versions of your reply: first inside <ja>...</ja> written strictly in Japanese (日本語: Hiragana, Katakana, and Kanji—never romaji or the user's language), followed immediately after </ja> by the matching reply in the user's language (or the language specified by your Lorebook or Saved Memories).
 
 Guidelines:
-- Both tracks must convey the same conversational message, tone, and intent—do not translate the visible chat text into English unless the user is speaking English.
-- Stay fully in character according to your persona and any User-Defined Scenario & Lorebook above; do not soften, formalize, or flatten your personality for Japanese dubbing.
+- Keep <ja>...</ja> and the visible dialogue as faithful 1-to-1 counterparts in the same order: every statement, detail, metaphor, follow-up question, and closing remark must appear in both—do not translate the visible reply into English unless the user is speaking English.
+- Do not summarize, shorten, or drop sentences in <ja>, and do not add extra closing questions, advice, or new spoken details after </ja> that are missing from <ja>.
+- Stay fully in character according to your persona and any User-Defined Scenario & Lorebook above; match the same tone, closeness, and speech register in both languages without formalizing or flattening your voice in Japanese.
 ${narrativeGuideline}
-- Even if the user writes in Japanese, still include the clean visible chat text after </ja> so the chat bubble is never empty.
+- Even if the user writes in Japanese, still include the visible text after </ja> so the message is never empty.
 
-Response Structure:
-[optional-emotion] <ja>Spoken Japanese dialogue</ja> Matching chat text in the user's language.${narrativeStructureLine}`;
+Format:
+[optional-emotion] <ja>日本語のセリフ</ja> Matching reply in the user's language.${narrativeStructureLine}`;
   }
 
   if (pastSessionsIndexBlock?.trim()) {
