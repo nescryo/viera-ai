@@ -304,7 +304,7 @@ async function run() {
       const sampleReconcile = reconcileMemoryOperations(
         [],
         persona.id,
-        [{ op: 'add', category: 'project', content: 'Building Viera with React' }],
+        [{ op: 'add', category: 'memory', content: 'Building Viera with React' }],
         { source: 'auto', sourceSessionId: 'dry-run-session', now: benchmarkNow - 3 * 86_400_000 }
       );
       const sampleSummary = sampleReconcile.batch
@@ -332,7 +332,7 @@ async function run() {
       if (
         sampleReconcile.nextAllItems.length !== 1 ||
         !samplePrompt.includes('[CURRENT TIME CONTEXT]:') ||
-        !samplePrompt.includes('- (project, 3 days ago) Building Viera with React')
+        !samplePrompt.includes('- (3 days ago) Building Viera with React')
       ) {
         throw new Error('Dry-run reconciler/time-context prompt wiring check failed.');
       }

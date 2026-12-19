@@ -10,7 +10,6 @@ import {
 import {
   areAllMemoryEnabled,
   buildMasterMemoryPatch,
-  countMemoriesByCategory,
   filterSavedMemories,
   isAnyMemoryEnabled,
 } from '../src/components/ui/settings/characterMemoryConfig';
@@ -30,14 +29,13 @@ beforeEach(() => {
 function makeMemory(
   id: string,
   content: string,
-  category: SavedMemoryItem['category'],
   source: SavedMemoryItem['source'] = 'manual'
 ): SavedMemoryItem {
   return {
     id,
     characterId: 'deepseek-chan',
     content,
-    category,
+    category: 'memory',
     source,
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,
@@ -134,27 +132,17 @@ describe('characterMemoryConfig', () => {
     expect(areAllMemoryEnabled(allOff)).toBe(false);
   });
 
-  it('counts and filters saved memories by category and search text', () => {
+  it('filters saved memories by search text', () => {
     const items = [
-      makeMemory('1', 'Name is Ren', 'profile'),
-      makeMemory('2', 'Prefers concise answers', 'instruction', 'auto'),
-      makeMemory('3', 'Building Viera in TypeScript', 'project', 'auto'),
+      makeMemory('1', 'Name is Ren'),
+      makeMemory('2', 'Prefers concise answers', 'auto'),
+      makeMemory('3', 'Building Viera in TypeScript', 'auto'),
     ];
 
-    expect(countMemoriesByCategory(items)).toEqual({
-      profile: 1,
-      preference: 0,
-      project: 1,
-      relationship: 0,
-      instruction: 1,
-    });
-
-    expect(filterSavedMemories(items, '', 'all').map((m) => m.id)).toEqual(['1', '2', '3']);
-    expect(filterSavedMemories(items, '', 'project').map((m) => m.id)).toEqual(['3']);
-    expect(filterSavedMemories(items, 'about you', 'all').map((m) => m.id)).toEqual(['1']);
-    expect(filterSavedMemories(items, 'profile', 'all').map((m) => m.id)).toEqual(['1']);
-    expect(filterSavedMemories(items, 'concise', 'instruction').map((m) => m.id)).toEqual(['2']);
-    expect(filterSavedMemories(items, 'concise', 'project')).toEqual([]);
+    expect(filterSavedMemories(items, '').map((m) => m.id)).toEqual(['1', '2', '3']);
+    expect(filterSavedMemories(items, 'concise').map((m) => m.id)).toEqual(['2']);
+    expect(filterSavedMemories(items, 'viera').map((m) => m.id)).toEqual(['3']);
+    expect(filterSavedMemories(items, 'nonexistent')).toEqual([]);
   });
 });
 

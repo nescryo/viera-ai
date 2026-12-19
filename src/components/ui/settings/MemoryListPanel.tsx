@@ -12,33 +12,26 @@ import {
   MAX_MEMORY_ITEM_CHARS,
   MAX_SAVED_MEMORIES_PER_CHARACTER,
   MEMORY_CAPACITY_WARNING_RATIO,
-  SAVED_MEMORY_CATEGORIES,
-  type SavedMemoryCategory,
   type SavedMemoryItem,
 } from '../../../services/memory/memoryTypes';
-import { Select } from '../forms/Select';
 import { Tooltip } from '../Tooltip';
 import {
-  MEMORY_CATEGORY_META,
-  MEMORY_CATEGORY_OPTIONS,
   MEMORY_SOURCE_META,
-  countMemoriesByCategory,
   filterSavedMemories,
-  type MemoryCategoryFilter,
 } from './characterMemoryConfig';
 
 interface MemoryListPanelProps {
   characterName: string;
   memories: SavedMemoryItem[];
-  onAddMemory: (content: string, category: SavedMemoryCategory) => boolean;
-  onEditMemory: (id: string, content: string, category: SavedMemoryCategory) => boolean;
+  onAddMemory: (content: string) => boolean;
+  onEditMemory: (id: string, content: string) => boolean;
   onDeleteMemory: (id: string) => void;
   onClearAllMemories: () => void;
 }
 
 /**
  * Spacious Saved Memories view inside Settings -> Character -> Memories.
- * Avoids nested scroll boxes so notes flow naturally inside the modal body.
+ * Uses a single calm card style without categories or nested scroll boxes.
  */
 export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
   characterName,
@@ -49,16 +42,13 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
   onClearAllMemories,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<MemoryCategoryFilter>('all');
 
   const [isAdding, setIsAdding] = useState(false);
   const [newContent, setNewContent] = useState('');
-  const [newCategory, setNewCategory] = useState<SavedMemoryCategory>('preference');
   const [addError, setAddError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
-  const [editCategory, setEditCategory] = useState<SavedMemoryCategory>('preference');
   const [editError, setEditError] = useState<string | null>(null);
 
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
@@ -81,21 +71,15 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
     [memories]
   );
 
-  const categoryCounts = useMemo(
-    () => countMemoriesByCategory(memories),
-    [memories]
-  );
-
   const filteredMemories = useMemo(
-    () => filterSavedMemories(sortedMemories, searchQuery, selectedCategory),
-    [sortedMemories, searchQuery, selectedCategory]
+    () => filterSavedMemories(sortedMemories, searchQuery),
+    [sortedMemories, searchQuery]
   );
 
   const capacityRatio = memories.length / MAX_SAVED_MEMORIES_PER_CHARACTER;
   const capacityPercent = Math.min(100, Math.round(capacityRatio * 100));
   const isAtCapacity = memories.length >= MAX_SAVED_MEMORIES_PER_CHARACTER;
   const isNearCapacity = !isAtCapacity && capacityRatio >= MEMORY_CAPACITY_WARNING_RATIO;
-  const hasActiveFilter = Boolean(searchQuery.trim()) || selectedCategory !== 'all';
 
   const openAddForm = () => {
     setIsAdding(true);
@@ -103,15 +87,11 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
     setEditingId(null);
     setEditError(null);
     setConfirmingDeleteId(null);
-    if (selectedCategory !== 'all') {
-      setNewCategory(selectedCategory);
-    }
   };
 
   const cancelAddForm = () => {
     setIsAdding(false);
     setNewContent('');
-    setNewCategory('preference');
     setAddError(null);
   };
 
@@ -121,7 +101,7 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
       setAddError('Write a short note to remember.');
       return;
     }
-    const added = onAddMemory(trimmed, newCategory);
+    const added = onAddMemory(trimmed);
     if (!added) {
       setAddError(
         isAtCapacity
@@ -139,7 +119,6 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
     setConfirmingDeleteId(null);
     setEditingId(item.id);
     setEditContent(item.content);
-    setEditCategory(item.category);
     setEditError(null);
   };
 
@@ -155,17 +134,12 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
       setEditError('Write something before saving.');
       return;
     }
-    const updated = onEditMemory(id, trimmed, editCategory);
+    const updated = onEditMemory(id, trimmed);
     if (!updated) {
       setEditError("That matches an existing note or couldn't be saved.");
       return;
     }
     cancelEdit();
-  };
-
-  const clearFilters = () => {
-    setSearchQuery('');
-    setSelectedCategory('all');
   };
 
   return (
@@ -235,39 +209,6 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
         </p>
       )}
 
-      {memories.length > 0 && (
-        <div className="char-filter-row" role="group" aria-label="Filter notes by category">
-          <button
-            type="button"
-            className={`char-filter-chip ${selectedCategory === 'all' ? 'is-active' : ''}`}
-            aria-pressed={selectedCategory === 'all'}
-            onClick={() => setSelectedCategory('all')}
-          >
-            <span>All</span>
-            <span className="char-filter-count">{memories.length}</span>
-          </button>
-
-          {SAVED_MEMORY_CATEGORIES.map((category) => {
-            const count = categoryCounts[category];
-            const isActive = selectedCategory === category;
-            return (
-              <Tooltip key={category} label={MEMORY_CATEGORY_META[category].hint} placement="top">
-                <button
-                  type="button"
-                  className={`char-filter-chip char-filter-chip--${category} ${isActive ? 'is-active' : ''}`}
-                  aria-pressed={isActive}
-                  onClick={() => setSelectedCategory(isActive ? 'all' : category)}
-                >
-                  <span className={`char-cat-dot char-cat-dot--${category}`} aria-hidden="true" />
-                  <span>{MEMORY_CATEGORY_META[category].label}</span>
-                  {count > 0 && <span className="char-filter-count">{count}</span>}
-                </button>
-              </Tooltip>
-            );
-          })}
-        </div>
-      )}
-
       {isAdding && (
         <div className="char-memory-editor">
           <div className="form-group">
@@ -313,15 +254,6 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
           )}
 
           <div className="char-editor-footer">
-            <div className="char-editor-select">
-              <Select
-                label="Category"
-                options={MEMORY_CATEGORY_OPTIONS}
-                value={newCategory}
-                onChange={setNewCategory}
-              />
-            </div>
-
             <div className="char-editor-actions">
               <button
                 type="button"
@@ -356,19 +288,15 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
         <div className="char-empty-state">
           <p className="char-empty-title">No matching notes</p>
           <p className="char-empty-hint">
-            {searchQuery.trim()
-              ? `Nothing matches "${searchQuery.trim()}" in this view.`
-              : `No notes saved under ${selectedCategory === 'all' ? 'this view' : MEMORY_CATEGORY_META[selectedCategory].label} yet.`}
+            Nothing matches &ldquo;{searchQuery.trim()}&rdquo;.
           </p>
-          {hasActiveFilter && (
-            <button
-              type="button"
-              className="btn btn--secondary char-inline-btn"
-              onClick={clearFilters}
-            >
-              Clear filters
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn--secondary char-inline-btn"
+            onClick={() => setSearchQuery('')}
+          >
+            Clear search
+          </button>
         </div>
       ) : (
         <ul className="char-memory-list" aria-label="Saved memories">
@@ -419,15 +347,6 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
                     )}
 
                     <div className="char-editor-footer">
-                      <div className="char-editor-select">
-                        <Select
-                          label="Category"
-                          options={MEMORY_CATEGORY_OPTIONS}
-                          value={editCategory}
-                          onChange={setEditCategory}
-                        />
-                      </div>
-
                       <div className="char-editor-actions">
                         <button
                           type="button"
@@ -452,31 +371,19 @@ export const MemoryListPanel: React.FC<MemoryListPanelProps> = ({
               );
             }
 
-            const categoryMeta = MEMORY_CATEGORY_META[item.category];
             const sourceMeta = MEMORY_SOURCE_META[item.source];
             const isConfirmingDelete = confirmingDeleteId === item.id;
 
             return (
               <li
                 key={item.id}
-                className={`char-memory-item char-memory-item--${item.category} ${isConfirmingDelete ? 'is-confirming' : ''}`}
+                className={`char-memory-item ${isConfirmingDelete ? 'is-confirming' : ''}`}
               >
                 <div className="char-memory-body">
                   <p className="char-memory-text">{item.content}</p>
-                  <div className="char-memory-meta">
-                    <Tooltip label={categoryMeta.hint} placement="top">
-                      <span className={`char-cat-pill char-cat-pill--${item.category}`}>
-                        <span
-                          className={`char-cat-dot char-cat-dot--${item.category}`}
-                          aria-hidden="true"
-                        />
-                        {categoryMeta.label}
-                      </span>
-                    </Tooltip>
-                    <Tooltip label={sourceMeta.tooltip} placement="top">
-                      <span className="char-source-label">{sourceMeta.label}</span>
-                    </Tooltip>
-                  </div>
+                  <Tooltip label={sourceMeta.tooltip} placement="top">
+                    <span className="char-source-label">{sourceMeta.label}</span>
+                  </Tooltip>
                 </div>
 
                 <div className="char-memory-actions">

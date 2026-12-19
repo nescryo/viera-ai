@@ -12,7 +12,6 @@ import {
 } from '../../../services/characterNameService';
 import type {
   MemorySettings,
-  SavedMemoryCategory,
   SavedMemoryItem,
 } from '../../../services/memory/memoryTypes';
 import {
@@ -28,8 +27,8 @@ export interface CharacterSectionProps {
   memories: SavedMemoryItem[];
   settings: MemorySettings;
   onUpdateSettings: (patch: Partial<MemorySettings>) => void;
-  onAddMemory: (content: string, category: SavedMemoryCategory) => boolean;
-  onEditMemory: (id: string, content: string, category: SavedMemoryCategory) => boolean;
+  onAddMemory: (content: string) => boolean;
+  onEditMemory: (id: string, content: string) => boolean;
   onDeleteMemory: (id: string) => void;
   onClearAllMemories: () => void;
   onSaveCharacterProfile: (next: { name: string; lore: string }) => void;

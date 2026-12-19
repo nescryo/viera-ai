@@ -1,13 +1,10 @@
 import {
+  DEFAULT_MEMORY_CATEGORY,
   DEFAULT_MEMORY_SETTINGS,
-  SAVED_MEMORY_CATEGORIES,
   type MemorySettings,
-  type SavedMemoryCategory,
   type SavedMemoryItem,
   type SavedMemorySource,
 } from './memoryTypes';
-
-const VALID_CATEGORIES = new Set<string>(SAVED_MEMORY_CATEGORIES);
 
 function getMemoriesKey(userId: string): string {
   return `viera_saved_memories_${userId}`;
@@ -35,15 +32,12 @@ function isValidMemoryItem(raw: unknown): raw is SavedMemoryItem {
 }
 
 function sanitizeStoredItem(raw: SavedMemoryItem): SavedMemoryItem {
-  const category: SavedMemoryCategory = VALID_CATEGORIES.has(raw.category)
-    ? raw.category
-    : 'profile';
   const source: SavedMemorySource = raw.source === 'auto' ? 'auto' : 'manual';
   const sanitized: SavedMemoryItem = {
     id: raw.id,
     characterId: raw.characterId,
     content: raw.content,
-    category,
+    category: DEFAULT_MEMORY_CATEGORY,
     source,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,

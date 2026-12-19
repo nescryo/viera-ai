@@ -46,7 +46,7 @@ function memory(
     id,
     characterId: 'deepseek-chan',
     content: `Memory ${id}`,
-    category: 'profile',
+    category: 'memory',
     source: 'manual',
     createdAt: Number(id) || 100,
     updatedAt,
@@ -57,7 +57,7 @@ function memory(
 describe('memoryToRow / rowToMemory / tombstoneMemoryRow', () => {
   it('round-trips a saved memory with and without sourceSessionId', () => {
     const withSession = memory('10', 200, {
-      category: 'project',
+      category: 'memory',
       source: 'auto',
       sourceSessionId: 'sess-42',
     });
