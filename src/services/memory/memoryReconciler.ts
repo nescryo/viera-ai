@@ -4,11 +4,15 @@ import { stripThinkBlocks } from './thinkBlocks';
 import { formatRelativeMemoryAge } from './timeContext';
 import {
   DEFAULT_MEMORY_CATEGORY,
+  DEFAULT_MEMORY_PRIORITY,
+  MANUAL_MEMORY_PRIORITY,
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
   MAX_SAVED_MEMORIES_PER_CHARACTER,
   MAX_SAVED_MEMORY_PROMPT_TOKENS,
   MIN_SAVED_MEMORY_PROMPT_TOKENS,
+  normalizeMemoryPriority,
+  parseOptionalMemoryPriority,
   type MemoryMutationBatch,
   type MemoryOperation,
   type SavedMemoryCategory,
@@ -35,10 +39,6 @@ export interface ReconcileResult {
   skippedCount: number;
   hitCapacity: boolean;
 }
-
-/**
- * Normalizes any legacy or LLM-provided category value to the single unified category (`'memory'`).
- */
 
 const JACCARD_DEDUP_THRESHOLD = 0.85;
 const CJK_CHAR_RUN_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+/g;
@@ -304,10 +304,12 @@ export function parseMemoryExtractorResponse(
 
     if (opName === 'add') {
       if (typeof record.content !== 'string' || !record.content.trim()) continue;
+      const priority = parseOptionalMemoryPriority(record.priority);
       parsedOps.push({
         op: 'add',
         content: record.content.trim(),
         category: normalizeMemoryCategory(record.category),
+        ...(priority !== undefined ? { priority } : {}),
       });
     } else if (opName === 'update') {
       if (typeof record.id !== 'string' || !record.id.trim()) continue;
@@ -315,11 +317,13 @@ export function parseMemoryExtractorResponse(
       const resolvedId = resolveMappedId(record.id, shortIdToRealId);
       const hasCategory =
         typeof record.category === 'string' && record.category.trim().length > 0;
+      const priority = parseOptionalMemoryPriority(record.priority);
       parsedOps.push({
         op: 'update',
         id: resolvedId,
         content: record.content.trim(),
         ...(hasCategory ? { category: normalizeMemoryCategory(record.category) } : {}),
+        ...(priority !== undefined ? { priority } : {}),
       });
     } else if (opName === 'delete') {
       if (typeof record.id !== 'string' || !record.id.trim()) continue;
@@ -406,7 +410,15 @@ export function reconcileMemoryOperations(
       }
       const existing = charItems[idx];
       const nextCategory = op.category ? normalizeMemoryCategory(op.category) : existing.category;
-      if (existing.content === content && existing.category === nextCategory) {
+      const nextPriority =
+        op.priority !== undefined
+          ? normalizeMemoryPriority(op.priority, existing.priority)
+          : existing.priority;
+      if (
+        existing.content === content &&
+        existing.category === nextCategory &&
+        existing.priority === nextPriority
+      ) {
         skippedCount += 1;
         continue;
       }
@@ -419,6 +431,7 @@ export function reconcileMemoryOperations(
         ...existing,
         content,
         category: nextCategory,
+        priority: nextPriority,
         updatedAt: now,
       };
       appliedOps.push({
@@ -426,6 +439,7 @@ export function reconcileMemoryOperations(
         id: op.id,
         content,
         ...(op.category ? { category: nextCategory } : {}),
+        ...(op.priority !== undefined ? { priority: nextPriority } : {}),
       });
       continue;
     }
@@ -446,11 +460,18 @@ export function reconcileMemoryOperations(
         continue;
       }
       const category = normalizeMemoryCategory(op.category);
+      const defaultAddPriority =
+        source === 'manual' ? MANUAL_MEMORY_PRIORITY : DEFAULT_MEMORY_PRIORITY;
+      const priority =
+        op.priority !== undefined
+          ? normalizeMemoryPriority(op.priority, defaultAddPriority)
+          : defaultAddPriority;
       const newItem: SavedMemoryItem = {
         id: createId(),
         characterId,
         content,
         category,
+        priority,
         source,
         ...(sourceSessionId ? { sourceSessionId } : {}),
         createdAt: now,
@@ -459,7 +480,12 @@ export function reconcileMemoryOperations(
       charItems.unshift(newItem);
       addedIds.push(newItem.id);
       addedIdSet.add(newItem.id);
-      appliedOps.push({ op: 'add', content, category });
+      appliedOps.push({
+        op: 'add',
+        content,
+        category,
+        ...(op.priority !== undefined ? { priority } : {}),
+      });
     }
   }
 
@@ -507,7 +533,8 @@ export function resolveSavedMemoryTokenCap(totalBudget: number): number {
 
 /**
  * Formats saved memories into a prompt section constrained to `maxTokens`.
- * Prioritizes `instruction` memories first, then most recently updated items.
+ * Prioritizes higher-priority items first, then most recently updated items,
+ * without exposing internal priority scores to the chat model.
  */
 export function formatSavedMemoriesForPrompt(
   items: readonly SavedMemoryItem[],
@@ -523,6 +550,7 @@ export function formatSavedMemoriesForPrompt(
 
   const safeMaxTokens = Math.floor(maxTokens);
   const sorted = [...items].sort((a, b) => (
+    b.priority - a.priority ||
     b.updatedAt - a.updatedAt ||
     b.createdAt - a.createdAt ||
     a.id.localeCompare(b.id)

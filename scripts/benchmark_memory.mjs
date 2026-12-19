@@ -82,8 +82,42 @@ function formatOps(ops) {
 function formatMemorySnapshot(items) {
   if (!items || items.length === 0) return '  (empty)';
   return items
-    .map((item, idx) => `  ${idx + 1}. [${item.id}] (${item.category}) ${item.content}`)
+    .map((item, idx) => `  ${idx + 1}. [${item.id}] (${item.category}, p${item.priority}) ${item.content}`)
     .join('\n');
+}
+
+function summarizeMutationBatch(batch) {
+  const ops = batch?.appliedOps ?? [];
+  if (ops.length === 0) return 'Memory updated';
+
+  const truncatePreview = (text, maxChars = 72) => {
+    const clean = text.trim().replace(/\s+/g, ' ');
+    return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars - 3).trimEnd()}...`;
+  };
+
+  if (ops.length === 1) {
+    const only = ops[0];
+    if (only.op === 'add') return `Remembered: "${truncatePreview(only.content)}"`;
+    if (only.op === 'update') return `Updated memory: "${truncatePreview(only.content)}"`;
+    return 'Forgot 1 memory';
+  }
+
+  let added = 0;
+  let updated = 0;
+  let deleted = 0;
+  for (const op of ops) {
+    if (op.op === 'add') added += 1;
+    else if (op.op === 'update') updated += 1;
+    else if (op.op === 'delete') deleted += 1;
+  }
+
+  const parts = [];
+  if (added > 0) parts.push(`remembered ${added} ${added === 1 ? 'memory' : 'memories'}`);
+  if (updated > 0) parts.push(`updated ${updated} ${updated === 1 ? 'memory' : 'memories'}`);
+  if (deleted > 0) parts.push(`forgot ${deleted} ${deleted === 1 ? 'memory' : 'memories'}`);
+
+  const summary = parts.join(', ');
+  return summary.charAt(0).toUpperCase() + summary.slice(1);
 }
 
 function printCaseHeader(index, total, title, description) {
@@ -254,7 +288,7 @@ async function run() {
 
     const { shouldEvaluateTurnForMemory } = memoryGateMod;
     const { extractSavedMemoryOperations } = memoryExtractorMod;
-    const { reconcileMemoryOperations, summarizeMutationBatch } = memoryReconcilerMod;
+    const { reconcileMemoryOperations } = memoryReconcilerMod;
     const { buildTimeContextPromptSection, formatRelativeMemoryAge } = timeContextMod;
     const { buildChatSystemPrompt, parseResponseText, normalizeBaseUrl } = aiServiceMod;
     const { DEFAULT_CHARACTER_PACKAGE } = registryMod;
@@ -263,7 +297,6 @@ async function run() {
       ['shouldEvaluateTurnForMemory', shouldEvaluateTurnForMemory, 'function'],
       ['extractSavedMemoryOperations', extractSavedMemoryOperations, 'function'],
       ['reconcileMemoryOperations', reconcileMemoryOperations, 'function'],
-      ['summarizeMutationBatch', summarizeMutationBatch, 'function'],
       ['buildTimeContextPromptSection', buildTimeContextPromptSection, 'function'],
       ['formatRelativeMemoryAge', formatRelativeMemoryAge, 'function'],
       ['buildChatSystemPrompt', buildChatSystemPrompt, 'function'],

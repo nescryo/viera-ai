@@ -1,6 +1,8 @@
 import {
   DEFAULT_MEMORY_CATEGORY,
+  DEFAULT_MEMORY_PRIORITY,
   DEFAULT_MEMORY_SETTINGS,
+  normalizeMemoryPriority,
   type MemorySettings,
   type SavedMemoryItem,
   type SavedMemorySource,
@@ -38,6 +40,7 @@ function sanitizeStoredItem(raw: SavedMemoryItem): SavedMemoryItem {
     characterId: raw.characterId,
     content: raw.content,
     category: DEFAULT_MEMORY_CATEGORY,
+    priority: normalizeMemoryPriority(raw.priority, DEFAULT_MEMORY_PRIORITY),
     source,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
