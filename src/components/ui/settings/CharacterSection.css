@@ -7,7 +7,7 @@
 .character-section {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 /* Segmented sub-tabs (Profile / Memories) */
@@ -72,27 +72,23 @@
 .char-profile-panel {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .char-identity-card {
   display: flex;
   align-items: flex-start;
-  gap: 16px;
-  padding: 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--field-bg);
+  gap: 14px;
 }
 
 .char-avatar {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   flex-shrink: 0;
   border-radius: 50%;
   object-fit: cover;
   border: 1px solid var(--border-glass);
-  margin-top: 2px;
+  margin-top: 18px;
 }
 
 .char-identity-fields {
@@ -149,7 +145,7 @@
 }
 
 .char-lore-textarea {
-  min-height: 150px;
+  min-height: 112px;
   line-height: 1.55;
   resize: vertical;
 }
@@ -328,11 +324,9 @@
 .char-memory-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  background: rgba(99, 102, 241, 0.08);
+  gap: 10px;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .char-editor-textarea {
@@ -386,6 +380,11 @@
   padding: 0;
   border: none;
   background: transparent;
+}
+
+.char-memory-item.is-editing .char-memory-editor {
+  padding: 4px 0;
+  border-bottom: none;
 }
 
 .char-memory-item.is-confirming {
@@ -531,6 +530,7 @@
 
   .char-avatar {
     align-self: center;
+    margin-top: 0;
   }
 
   .char-memory-toolbar {

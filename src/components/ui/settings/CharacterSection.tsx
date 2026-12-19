@@ -261,7 +261,7 @@ export const CharacterSection: React.FC<CharacterSectionProps> = ({
                   if (justSaved) setJustSaved(false);
                 }}
                 placeholder="Write a custom backstory, setting, or relationship you want the character to always follow"
-                rows={6}
+                rows={4}
                 className="form-input char-lore-textarea"
               />
               <span className="field-hint">
