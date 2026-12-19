@@ -490,6 +490,12 @@ export function buildChatSystemPrompt(
 
   systemPrompt += `[CHARACTER BASELINE]:\n${basePrompt}`;
 
+  const activeName = persona.name.trim();
+  const defaultName = persona.defaultName?.trim();
+  if (defaultName && activeName && activeName !== defaultName) {
+    systemPrompt += `\nYour current name is ${activeName}. Use ${activeName} when referring to yourself instead of ${defaultName}.`;
+  }
+
   if (userName) {
     systemPrompt += `\nThe user's name is ${userName}.`;
   }

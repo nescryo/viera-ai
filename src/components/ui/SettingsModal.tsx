@@ -11,11 +11,11 @@ import { DEFAULT_CHARACTER_PACKAGE } from '../../characters/registry';
 import { AiSection, type ValidationStatus } from './settings/AiSection';
 import { VoiceEngineFields } from './settings/VoiceEngineFields';
 import { CloudSyncToggle } from './settings/CloudSyncToggle';
-import { MemorySection, type MemorySectionProps } from './settings/MemorySection';
+import { CharacterSection, type CharacterSectionProps } from './settings/CharacterSection';
 import './forms/forms.css';
 import './settings/settings.css';
 
-export type SettingsTab = 'chat' | 'voice' | 'memory';
+export type SettingsTab = 'chat' | 'voice' | 'character';
 
 interface SettingsModalProps {
   apiConfig: ApiConfig;
@@ -25,14 +25,14 @@ interface SettingsModalProps {
   cloudSync?: { enabled: boolean; onChange: (enabled: boolean) => void };
   /** Initial tab to display when opening settings. Defaults to 'chat'. */
   initialTab?: SettingsTab;
-  /** Saved Memory & Custom Lore props rendered inside the Memory tab. */
-  memory?: MemorySectionProps;
+  /** Character identity, long-term memory, and saved notes props rendered inside the Character tab. */
+  character?: CharacterSectionProps;
 }
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'chat', label: 'Chat' },
   { id: 'voice', label: 'Voice' },
-  { id: 'memory', label: 'Memory' },
+  { id: 'character', label: 'Character' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -41,7 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   cloudSync,
   initialTab = 'chat',
-  memory
+  character
 }) => {
   // Determine initial provider from apiConfig
   const initialProvider = (() => {
@@ -495,18 +495,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ))}
         </div>
 
-        {activeTab === 'memory' ? (
+        {activeTab === 'character' ? (
           <div className="settings-form">
             <div
               className="settings-modal-body"
               role="tabpanel"
-              id="settings-panel-memory"
-              aria-labelledby="settings-tab-memory"
+              id="settings-panel-character"
+              aria-labelledby="settings-tab-character"
             >
-              {memory ? (
-                <MemorySection {...memory} />
+              {character ? (
+                <CharacterSection {...character} />
               ) : (
-                <p className="field-hint">Memory settings are unavailable.</p>
+                <p className="field-hint">Character settings are unavailable.</p>
               )}
             </div>
 

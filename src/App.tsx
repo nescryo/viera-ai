@@ -21,6 +21,7 @@ import {
 import { getProviderById, AI_PROVIDERS } from './data/aiProviders';
 import { getSavedView, saveView } from './services/viewStateService';
 import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGuestSession, GUEST_USER_ID } from './services/authService';
+import { getCustomCharacterName, saveCustomCharacterName } from './services/characterNameService';
 import { isCloudSyncAvailable, isCloudSyncEnabled, setCloudSyncEnabled } from './services/chatSyncService';
 import { getSession, getSessions } from './services/historyService';
 import { soundService } from './services/soundService';
@@ -73,13 +74,16 @@ const MAX_AUTO_TITLE_ATTEMPTS = 5;
 export function App() {
   useMobileViewport();
 
-  // 1. Active 3D Roleplay Character Package with persistent custom lore
+  // 1. Active Character Package with persistent custom display name and backstory
   const [currentPersona, setCurrentPersona] = useState<Persona>(() => {
     const savedLore = localStorage.getItem(`viera_custom_lore_${DEFAULT_CHARACTER_PACKAGE.id}`);
-    if (savedLore) {
-      return { ...DEFAULT_CHARACTER_PACKAGE, customLore: savedLore };
-    }
-    return DEFAULT_CHARACTER_PACKAGE;
+    const customName = getCustomCharacterName(DEFAULT_CHARACTER_PACKAGE.id);
+    return {
+      ...DEFAULT_CHARACTER_PACKAGE,
+      name: customName || DEFAULT_CHARACTER_PACKAGE.name,
+      defaultName: DEFAULT_CHARACTER_PACKAGE.name,
+      ...(savedLore ? { customLore: savedLore } : {}),
+    };
   });
 
   // 2. User Authentication & Profile State
@@ -738,24 +742,47 @@ export function App() {
     executeStreamingChat(trimmedHistory);
   };
 
-  const handleUpdateCustomLore = (newLore: string) => {
-    const trimmed = newLore.trim();
-    if (trimmed) {
-      localStorage.setItem(`viera_custom_lore_${currentPersona.id}`, trimmed);
-    } else {
-      localStorage.removeItem(`viera_custom_lore_${currentPersona.id}`);
+  const handleUpdateCharacterProfile = ({ name, lore }: { name: string; lore: string }) => {
+    const defaultName = currentPersona.defaultName || DEFAULT_CHARACTER_PACKAGE.name;
+    const effectiveName = saveCustomCharacterName(currentPersona.id, name, defaultName);
+    const trimmedLore = lore.trim();
+    const nameChanged = effectiveName !== currentPersona.name;
+    const loreChanged = trimmedLore !== (currentPersona.customLore || '').trim();
+
+    if (loreChanged) {
+      if (trimmedLore) {
+        localStorage.setItem(`viera_custom_lore_${currentPersona.id}`, trimmedLore);
+      } else {
+        localStorage.removeItem(`viera_custom_lore_${currentPersona.id}`);
+      }
     }
+
     setCurrentPersona((prev) => ({
       ...prev,
-      customLore: trimmed || undefined
+      name: effectiveName,
+      defaultName,
+      customLore: trimmedLore || undefined,
     }));
-    addToast(
-      'success',
-      'Memory Updated',
-      trimmed
-        ? `${currentPersona.name} has updated their memory with your background details.`
-        : `Custom memory cleared. ${currentPersona.name} is operating strictly on pure canon lore.`
-    );
+
+    if (nameChanged && loreChanged) {
+      addToast('success', 'Character Updated', `${effectiveName}'s name and backstory have been saved.`);
+    } else if (nameChanged) {
+      addToast(
+        'success',
+        'Character Updated',
+        effectiveName === defaultName
+          ? `Display name reset to ${defaultName}.`
+          : `Display name changed to ${effectiveName}.`
+      );
+    } else if (loreChanged) {
+      addToast(
+        'success',
+        'Backstory Updated',
+        trimmedLore
+          ? `${effectiveName}'s backstory and scenario have been saved.`
+          : `Custom backstory cleared. ${effectiveName} is back to the default story.`
+      );
+    }
   };
 
   // 9. Chess minigame: a local emotion override, so game reactions never touch chat history
@@ -881,7 +908,7 @@ export function App() {
             onClose={() => setActiveModal(null)}
             cloudSync={canCloudSync ? { enabled: cloudSyncEnabled, onChange: handleToggleCloudSync } : undefined}
             initialTab={settingsInitialTab}
-            memory={{
+            character={{
               persona: currentPersona,
               memories: savedMemories,
               settings: memorySettings,
@@ -890,7 +917,7 @@ export function App() {
               onEditMemory: editMemory,
               onDeleteMemory: deleteMemory,
               onClearAllMemories: clearCharacterMemories,
-              onSaveCustomLore: handleUpdateCustomLore,
+              onSaveCharacterProfile: handleUpdateCharacterProfile,
             }}
           />
         )}

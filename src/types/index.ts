@@ -21,6 +21,8 @@ export interface ChatMessage {
 export interface Persona {
   id: string;
   name: string;
+  /** Original package display name, preserved when the user renames the character. */
+  defaultName?: string;
   tagline: string;
   greeting: string;
   systemPrompt: string;
