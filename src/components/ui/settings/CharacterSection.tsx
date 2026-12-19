@@ -1,9 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
-  Brain,
   RotateCcw,
   Save,
-  Sparkles,
 } from 'lucide-react';
 import type { Persona } from '../../../types';
 import {
@@ -39,7 +37,7 @@ type CharacterSubTab = 'profile' | 'memories';
 /**
  * "Character" tab inside SettingsModal:
  * - Profile: display name, single Long-term memory toggle, and Backstory & scenario.
- * - Memories: spacious saved notes browser with category filters and instant updates.
+ * - Memories: spacious saved notes browser with search and instant updates.
  */
 export const CharacterSection: React.FC<CharacterSectionProps> = ({
   persona,
@@ -131,7 +129,6 @@ export const CharacterSection: React.FC<CharacterSectionProps> = ({
           className={`char-subtab ${subTab === 'profile' ? 'active' : ''}`}
           onClick={() => setSubTab('profile')}
         >
-          <Sparkles size={14} />
           <span>Profile</span>
         </button>
         <button
@@ -141,7 +138,6 @@ export const CharacterSection: React.FC<CharacterSectionProps> = ({
           className={`char-subtab ${subTab === 'memories' ? 'active' : ''}`}
           onClick={() => setSubTab('memories')}
         >
-          <Brain size={14} />
           <span>Memories</span>
           <span className="char-subtab-count">{memories.length}</span>
         </button>
