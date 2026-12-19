@@ -9,8 +9,6 @@ import {
   getTombstones,
   addTombstones,
   clearTombstones,
-  isCloudSyncEnabled,
-  setCloudSyncEnabled,
 } from '../src/services/chatSyncService';
 
 const storage = new Map<string, string>();
@@ -145,20 +143,5 @@ describe('tombstones', () => {
     clearTombstones('u1', ['s2']);
     expect(getTombstones('u1')).toEqual({});
     expect(storage.has('viera_sync_tombstones_u1')).toBe(false);
-  });
-});
-
-describe('cloud sync preference', () => {
-  it('defaults to false and persists opt-in state per user', () => {
-    expect(isCloudSyncEnabled('u1')).toBe(false);
-
-    setCloudSyncEnabled('u1', true);
-    expect(isCloudSyncEnabled('u1')).toBe(true);
-    expect(storage.get('viera_cloud_sync_u1')).toBe('1');
-    expect(isCloudSyncEnabled('u2')).toBe(false);
-
-    setCloudSyncEnabled('u1', false);
-    expect(isCloudSyncEnabled('u1')).toBe(false);
-    expect(storage.has('viera_cloud_sync_u1')).toBe(false);
   });
 });

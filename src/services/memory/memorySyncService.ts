@@ -1,6 +1,10 @@
 import { getSupabaseClient } from '../authService';
 import { normalizeMemoryCategory } from './memoryReconciler';
-import type { SavedMemoryItem, SavedMemorySource } from './memoryTypes';
+import {
+  DEFAULT_MEMORY_CATEGORY,
+  type SavedMemoryItem,
+  type SavedMemorySource,
+} from './memoryTypes';
 
 const TABLE = 'saved_memories';
 
@@ -45,7 +49,7 @@ export function tombstoneMemoryRow(id: string, deletedAt: number): RemoteSavedMe
     id,
     character_id: '',
     content: '',
-    category: 'profile',
+    category: DEFAULT_MEMORY_CATEGORY,
     source: 'manual',
     source_session_id: null,
     created_at: deletedAt,

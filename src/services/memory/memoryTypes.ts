@@ -1,16 +1,9 @@
-export type SavedMemoryCategory =
-  | 'profile'
-  | 'preference'
-  | 'project'
-  | 'relationship'
-  | 'instruction';
+export type SavedMemoryCategory = 'memory';
+
+export const DEFAULT_MEMORY_CATEGORY: SavedMemoryCategory = 'memory';
 
 export const SAVED_MEMORY_CATEGORIES: readonly SavedMemoryCategory[] = [
-  'profile',
-  'preference',
-  'project',
-  'relationship',
-  'instruction',
+  DEFAULT_MEMORY_CATEGORY,
 ] as const;
 
 export type SavedMemorySource = 'auto' | 'manual';

@@ -4,6 +4,7 @@ import * as memoryStorage from '../services/memory/memoryStorageService';
 import * as memorySync from '../services/memory/memorySyncService';
 import { reconcileMemoryOperations } from '../services/memory/memoryReconciler';
 import {
+  DEFAULT_MEMORY_CATEGORY,
   DEFAULT_MEMORY_SETTINGS,
   MAX_MEMORY_ITEM_CHARS,
   type MemoryMutationBatch,
@@ -112,7 +113,7 @@ export function useSavedMemories(
   );
 
   const addMemory = useCallback(
-    (content: string, category: SavedMemoryCategory): boolean => {
+    (content: string, category: SavedMemoryCategory = DEFAULT_MEMORY_CATEGORY): boolean => {
       if (!userId || !characterId) return false;
       const result = reconcileMemoryOperations(
         allMemoriesRef.current,
@@ -128,7 +129,11 @@ export function useSavedMemories(
   );
 
   const editMemory = useCallback(
-    (id: string, content: string, category: SavedMemoryCategory): boolean => {
+    (
+      id: string,
+      content: string,
+      category: SavedMemoryCategory = DEFAULT_MEMORY_CATEGORY
+    ): boolean => {
       if (!userId || !characterId) return false;
       const current = allMemoriesRef.current;
       const existing = current.find(

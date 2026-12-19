@@ -3,12 +3,12 @@ import { createMemoryId } from './memoryStorageService';
 import { stripThinkBlocks } from './thinkBlocks';
 import { formatRelativeMemoryAge } from './timeContext';
 import {
+  DEFAULT_MEMORY_CATEGORY,
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
   MAX_SAVED_MEMORIES_PER_CHARACTER,
   MAX_SAVED_MEMORY_PROMPT_TOKENS,
   MIN_SAVED_MEMORY_PROMPT_TOKENS,
-  SAVED_MEMORY_CATEGORIES,
   type MemoryMutationBatch,
   type MemoryOperation,
   type SavedMemoryCategory,
@@ -36,58 +36,9 @@ export interface ReconcileResult {
   hitCapacity: boolean;
 }
 
-const VALID_CATEGORIES = new Set<string>(SAVED_MEMORY_CATEGORIES);
-
-const CATEGORY_ALIASES: Record<string, SavedMemoryCategory> = {
-  profile: 'profile',
-  identity: 'profile',
-  bio: 'profile',
-  background: 'profile',
-  personal: 'profile',
-  fact: 'profile',
-  facts: 'profile',
-  user: 'profile',
-  about: 'profile',
-
-  preference: 'preference',
-  preferences: 'preference',
-  pref: 'preference',
-  likes: 'preference',
-  dislikes: 'preference',
-  hobby: 'preference',
-  hobbies: 'preference',
-  taste: 'preference',
-  style: 'preference',
-  habit: 'preference',
-
-  project: 'project',
-  projects: 'project',
-  work: 'project',
-  goal: 'project',
-  goals: 'project',
-  plan: 'project',
-  plans: 'project',
-  task: 'project',
-  study: 'project',
-
-  relationship: 'relationship',
-  bond: 'relationship',
-  dynamic: 'relationship',
-  nickname: 'relationship',
-  social: 'relationship',
-  family: 'relationship',
-  friend: 'relationship',
-
-  instruction: 'instruction',
-  instructions: 'instruction',
-  rule: 'instruction',
-  rules: 'instruction',
-  directive: 'instruction',
-  behavior: 'instruction',
-  behaviour: 'instruction',
-  format: 'instruction',
-  language: 'instruction',
-};
+/**
+ * Normalizes any legacy or LLM-provided category value to the single unified category (`'memory'`).
+ */
 
 const JACCARD_DEDUP_THRESHOLD = 0.85;
 const CJK_CHAR_RUN_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+/g;
@@ -197,16 +148,10 @@ export function buildShortIdMap(items: readonly SavedMemoryItem[]): ShortIdMap {
 }
 
 /**
- * Normalizes a raw category label into a valid `SavedMemoryCategory`.
- * Never rejects a valid memory solely because an LLM invented an unknown category.
+ * Normalizes any legacy or LLM-provided category value to the single unified category (`'memory'`).
  */
-export function normalizeMemoryCategory(raw: unknown): SavedMemoryCategory {
-  if (typeof raw !== 'string') return 'profile';
-  const cleaned = raw.trim().toLowerCase();
-  if (VALID_CATEGORIES.has(cleaned)) {
-    return cleaned as SavedMemoryCategory;
-  }
-  return CATEGORY_ALIASES[cleaned] ?? 'profile';
+export function normalizeMemoryCategory(_raw?: unknown): SavedMemoryCategory {
+  return DEFAULT_MEMORY_CATEGORY;
 }
 
 function extractBalancedJsonCandidates(text: string): string[] {
@@ -577,18 +522,11 @@ export function formatSavedMemoriesForPrompt(
   }
 
   const safeMaxTokens = Math.floor(maxTokens);
-  const sorted = [...items].sort((a, b) => {
-    const aIsInstruction = a.category === 'instruction' ? 1 : 0;
-    const bIsInstruction = b.category === 'instruction' ? 1 : 0;
-    if (aIsInstruction !== bIsInstruction) {
-      return bIsInstruction - aIsInstruction;
-    }
-    return (
-      b.updatedAt - a.updatedAt ||
-      b.createdAt - a.createdAt ||
-      a.id.localeCompare(b.id)
-    );
-  });
+  const sorted = [...items].sort((a, b) => (
+    b.updatedAt - a.updatedAt ||
+    b.createdAt - a.createdAt ||
+    a.id.localeCompare(b.id)
+  ));
 
   const userLabel = userName.trim() ? userName.trim().toUpperCase() : 'THE USER';
   const header = `[SAVED MEMORIES ABOUT ${userLabel} (FROM PREVIOUS CONVERSATIONS)]:`;
@@ -600,10 +538,7 @@ export function formatSavedMemoriesForPrompt(
   let includeFooter = true;
 
   for (const item of sorted) {
-    const line =
-      item.category === 'instruction'
-        ? `- (instruction) ${item.content}`
-        : `- (${item.category}, ${formatRelativeMemoryAge(item.updatedAt, now)}) ${item.content}`;
+    const line = `- (${formatRelativeMemoryAge(item.updatedAt, now)}) ${item.content}`;
     const candidate = [header, ...selectedLines, line, footer].join('\n');
     if (estimateTextTokens(candidate, calibration) <= safeMaxTokens) {
       selectedLines.push(line);

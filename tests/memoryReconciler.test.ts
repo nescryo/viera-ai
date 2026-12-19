@@ -24,7 +24,7 @@ function makeMemory(
     id,
     characterId: 'deepseek-chan',
     content,
-    category: 'preference',
+    category: 'memory',
     source: 'auto',
     createdAt: 1_000,
     updatedAt: 1_000,
@@ -45,21 +45,15 @@ describe('buildShortIdMap', () => {
 });
 
 describe('normalizeMemoryCategory', () => {
-  it('accepts canonical categories case-insensitively', () => {
-    expect(normalizeMemoryCategory('PROFILE')).toBe('profile');
-    expect(normalizeMemoryCategory(' preference ')).toBe('preference');
-    expect(normalizeMemoryCategory('project')).toBe('project');
-    expect(normalizeMemoryCategory('relationship')).toBe('relationship');
-    expect(normalizeMemoryCategory('instruction')).toBe('instruction');
-  });
-
-  it('maps common aliases and falls back safely for unknown values', () => {
-    expect(normalizeMemoryCategory('hobby')).toBe('preference');
-    expect(normalizeMemoryCategory('rule')).toBe('instruction');
-    expect(normalizeMemoryCategory('work')).toBe('project');
-    expect(normalizeMemoryCategory('nickname')).toBe('relationship');
-    expect(normalizeMemoryCategory('completely_unknown')).toBe('profile');
-    expect(normalizeMemoryCategory(null)).toBe('profile');
+  it('normalizes legacy and unknown values to the single unified category', () => {
+    expect(normalizeMemoryCategory('PROFILE')).toBe('memory');
+    expect(normalizeMemoryCategory(' preference ')).toBe('memory');
+    expect(normalizeMemoryCategory('project')).toBe('memory');
+    expect(normalizeMemoryCategory('relationship')).toBe('memory');
+    expect(normalizeMemoryCategory('instruction')).toBe('memory');
+    expect(normalizeMemoryCategory('hobby')).toBe('memory');
+    expect(normalizeMemoryCategory('completely_unknown')).toBe('memory');
+    expect(normalizeMemoryCategory(null)).toBe('memory');
   });
 });
 
@@ -83,7 +77,7 @@ describe('parseMemoryExtractorResponse', () => {
 Hope that helps!`;
 
     expect(parseMemoryExtractorResponse(raw, shortMap)).toEqual([
-      { op: 'add', category: 'preference', content: 'Plays acoustic guitar on weekends' },
+      { op: 'add', category: 'memory', content: 'Plays acoustic guitar on weekends' },
       { op: 'update', id: 'real-id-1', content: 'Drinks black coffee without sugar' },
       { op: 'delete', id: 'real-id-2' },
     ]);
@@ -92,7 +86,7 @@ Hope that helps!`;
   it('extracts raw JSON embedded in prose without markdown fences', () => {
     const raw = 'Analysis complete. {"operations":[{"op":"add","category":"unknown","content":"Lives in Bandung"}]} Done.';
     expect(parseMemoryExtractorResponse(raw, shortMap)).toEqual([
-      { op: 'add', category: 'profile', content: 'Lives in Bandung' },
+      { op: 'add', category: 'memory', content: 'Lives in Bandung' },
     ]);
   });
 
@@ -145,18 +139,18 @@ Final output:
 {"operations":[{"op":"add","category":"project","content":"Builds Viera with Vite"}]}
 \`\`\``;
     expect(parseMemoryExtractorResponse(multipleFences, shortMap)).toEqual([
-      { op: 'add', category: 'project', content: 'Builds Viera with Vite' },
+      { op: 'add', category: 'memory', content: 'Builds Viera with Vite' },
     ]);
 
     const proseWithExamples =
       'In [2026], instead of {"operations":[{"op":"add","category":"profile","content":"Old draft"}]}, return {"operations":[{"op":"add","category":"preference","content":"Prefers dark themes"}]}.';
     expect(parseMemoryExtractorResponse(proseWithExamples, shortMap)).toEqual([
-      { op: 'add', category: 'preference', content: 'Prefers dark themes' },
+      { op: 'add', category: 'memory', content: 'Prefers dark themes' },
     ]);
 
     const bareArray = '[{"op":"add","category":"preference","content":"Likes ramen"}]';
     expect(parseMemoryExtractorResponse(bareArray, shortMap)).toEqual([
-      { op: 'add', category: 'preference', content: 'Likes ramen' },
+      { op: 'add', category: 'memory', content: 'Likes ramen' },
     ]);
   });
 });
@@ -171,9 +165,9 @@ describe('reconcileMemoryOperations', () => {
       [],
       'deepseek-chan',
       [
-        { op: 'add', category: 'profile', content: '  Likes   green   tea  ' },
-        { op: 'add', category: 'project', content: longContent },
-        { op: 'add', category: 'profile', content: '   ' },
+        { op: 'add', category: 'memory', content: '  Likes   green   tea  ' },
+        { op: 'add', category: 'memory', content: longContent },
+        { op: 'add', category: 'memory', content: '   ' },
       ],
       { now: 5_000, createId, source: 'auto', sourceSessionId: 'sess-1' }
     );
@@ -202,13 +196,13 @@ describe('reconcileMemoryOperations', () => {
       'deepseek-chan',
       [
         // Normalized exact match (case + punctuation)
-        { op: 'add', category: 'preference', content: 'prefers drinking black coffee without sugar in the morning every single day!' },
+        { op: 'add', category: 'memory', content: 'prefers drinking black coffee without sugar in the morning every single day!' },
         // High Jaccard overlap (11/12 = 0.916 >= 0.85)
-        { op: 'add', category: 'preference', content: 'Prefers drinking black coffee without sugar in the morning every day' },
+        { op: 'add', category: 'memory', content: 'Prefers drinking black coffee without sugar in the morning every day' },
         // Japanese exact/high-overlap duplicate
-        { op: 'add', category: 'preference', content: '私は毎朝ブラックコーヒーを飲むのが好きです。' },
+        { op: 'add', category: 'memory', content: '私は毎朝ブラックコーヒーを飲むのが好きです。' },
         // Distinct fact should pass
-        { op: 'add', category: 'project', content: 'Building Viera Live2D companion' },
+        { op: 'add', category: 'memory', content: 'Building Viera Live2D companion' },
       ],
       { now: 2_000, createId: () => 'new-1' }
     );
@@ -216,7 +210,7 @@ describe('reconcileMemoryOperations', () => {
     expect(result.skippedCount).toBe(3);
     expect(result.nextAllItems).toHaveLength(3);
     expect(result.batch?.appliedOps).toEqual([
-      { op: 'add', category: 'project', content: 'Building Viera Live2D companion' },
+      { op: 'add', category: 'memory', content: 'Building Viera Live2D companion' },
     ]);
   });
 
@@ -231,11 +225,11 @@ describe('reconcileMemoryOperations', () => {
       'deepseek-chan',
       [
         // Adjacent Latin words separated by CJK run (`rust`, `tokio`) match regardless of order
-        { op: 'add', category: 'project', content: 'TokioのRust' },
+        { op: 'add', category: 'memory', content: 'TokioのRust' },
         // Same tokens (`rust`, `tokio`, `http`, plus CJK bigrams) exceed Jaccard threshold (>= 0.85)
-        { op: 'add', category: 'project', content: 'Rust TokioでHTTPクライアントを作る' },
+        { op: 'add', category: 'memory', content: 'Rust TokioでHTTPクライアントを作る' },
         // Distinct mixed CJK + Latin fact is still added
-        { op: 'add', category: 'project', content: 'PythonのFastAPIでRESTサーバーを作る' },
+        { op: 'add', category: 'memory', content: 'PythonのFastAPIでRESTサーバーを作る' },
       ],
       { now: 2_500, createId: () => 'new-mixed-1' }
     );
@@ -243,7 +237,7 @@ describe('reconcileMemoryOperations', () => {
     expect(result.skippedCount).toBe(2);
     expect(result.nextAllItems).toHaveLength(3);
     expect(result.batch?.appliedOps).toEqual([
-      { op: 'add', category: 'project', content: 'PythonのFastAPIでRESTサーバーを作る' },
+      { op: 'add', category: 'memory', content: 'PythonのFastAPIでRESTサーバーを作る' },
     ]);
   });
 
@@ -258,7 +252,7 @@ describe('reconcileMemoryOperations', () => {
       existing,
       'deepseek-chan',
       [
-        { op: 'update', id: 'c1-a', content: 'Building Viera, a Live2D companion app', category: 'project' },
+        { op: 'update', id: 'c1-a', content: 'Building Viera, a Live2D companion app', category: 'memory' },
         { op: 'delete', id: 'c1-b' },
         // Cross-character IDs and unknown IDs must be rejected
         { op: 'delete', id: 'other-char-1' },
@@ -289,7 +283,7 @@ describe('reconcileMemoryOperations', () => {
     const addBlocked = reconcileMemoryOperations(
       fullItems,
       'deepseek-chan',
-      [{ op: 'add', category: 'profile', content: 'Brand new fact beyond capacity' }],
+      [{ op: 'add', category: 'memory', content: 'Brand new fact beyond capacity' }],
       { now: 3_000 }
     );
     expect(addBlocked.batch).toBeNull();
@@ -316,7 +310,7 @@ describe('reconcileMemoryOperations', () => {
       fullItems,
       'deepseek-chan',
       [
-        { op: 'add', category: 'profile', content: 'Brand new fact replacing deleted slot' },
+        { op: 'add', category: 'memory', content: 'Brand new fact replacing deleted slot' },
         { op: 'delete', id: 'id-2' },
       ],
       { now: 4_500, createId: () => 'replacement-1' }
@@ -408,38 +402,35 @@ describe('formatSavedMemoriesForPrompt', () => {
     expect(formatSavedMemoriesForPrompt([makeMemory('1', 'Likes coffee')], 'Ari', 0)).toBe('');
   });
 
-  it('prioritizes instruction items first, then newest updatedAt, within token budget', () => {
+  it('sorts all memories equally by newest updatedAt within token budget', () => {
     const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
     const dayMs = 86_400_000;
     const items: SavedMemoryItem[] = [
-      makeMemory('old-pref', 'Older preference item about movies and cinema', {
-        category: 'preference',
+      makeMemory('old-item', 'Older preference item about movies and cinema', {
         updatedAt: now - 5 * dayMs,
       }),
-      makeMemory('new-proj', 'Working on Viera Live2D companion application', {
-        category: 'project',
+      makeMemory('mid-item', 'Working on Viera Live2D companion application', {
         updatedAt: now - dayMs,
       }),
-      makeMemory('inst-1', 'Always reply concisely in Indonesian', {
-        category: 'instruction',
+      makeMemory('new-item', 'Always reply concisely in Indonesian', {
         updatedAt: now - 10 * 60_000,
       }),
     ];
 
     const full = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now);
     expect(full).toContain('[SAVED MEMORIES ABOUT ARI (FROM PREVIOUS CONVERSATIONS)]:');
-    const instIdx = full.indexOf('- (instruction) Always reply concisely in Indonesian');
-    const projIdx = full.indexOf('- (project, yesterday) Working on Viera Live2D companion application');
-    const prefIdx = full.indexOf('- (preference, 5 days ago) Older preference item about movies and cinema');
-    expect(instIdx).toBeGreaterThan(-1);
-    expect(projIdx).toBeGreaterThan(instIdx);
-    expect(prefIdx).toBeGreaterThan(projIdx);
+    const newIdx = full.indexOf('- (today) Always reply concisely in Indonesian');
+    const midIdx = full.indexOf('- (yesterday) Working on Viera Live2D companion application');
+    const oldIdx = full.indexOf('- (5 days ago) Older preference item about movies and cinema');
+    expect(newIdx).toBeGreaterThan(-1);
+    expect(midIdx).toBeGreaterThan(newIdx);
+    expect(oldIdx).toBeGreaterThan(midIdx);
     expect(full).not.toContain('User-Defined Scenario & Lorebook');
 
     const withLore = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now, true);
     expect(withLore).toContain('User-Defined Scenario & Lorebook above, the Lorebook takes precedence');
 
-    // Tight budget should keep instruction first and never exceed maxTokens
+    // Tight budget should keep newest items first and never exceed maxTokens
     const tightBudget = 90;
     const tight = formatSavedMemoriesForPrompt(items, 'Ari', tightBudget, 1, now);
     expect(tight).toContain('Always reply concisely in Indonesian');
