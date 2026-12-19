@@ -2,8 +2,61 @@ import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import type { UserProfile } from '../types';
 
-const AUTH_USER_KEY = 'viera_auth_user';
+/** Legacy single-key profile storage; migrated per user ID on read, save, or sign-out. */
+const LEGACY_AUTH_USER_KEY = 'viera_auth_user';
 const GUEST_KEY = 'viera_guest';
+
+function profileKey(userId: string): string {
+  return `viera_profile_${userId}`;
+}
+
+function readProfileFromKey(key: string): UserProfile | null {
+  try {
+    const data = localStorage.getItem(key);
+    if (!data) return null;
+    const parsed = JSON.parse(data) as UserProfile;
+    return parsed && typeof parsed.id === 'string' && parsed.id.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeProfileToKey(key: string, user: UserProfile): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(user));
+    return true;
+  } catch {
+    console.warn('[Viera Auth] Could not save local profile preferences.');
+    return false;
+  }
+}
+
+function removeStorageKey(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage removal errors so profile migration and logout can finish.
+  }
+}
+
+function migrateLegacyProfile(): void {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(LEGACY_AUTH_USER_KEY);
+  } catch {
+    return;
+  }
+  if (raw === null) return;
+  const legacy = readProfileFromKey(LEGACY_AUTH_USER_KEY);
+  if (!legacy) {
+    removeStorageKey(LEGACY_AUTH_USER_KEY);
+    return;
+  }
+  const existing = readProfileFromKey(profileKey(legacy.id));
+  if (existing?.id === legacy.id || writeProfileToKey(profileKey(legacy.id), legacy)) {
+    removeStorageKey(LEGACY_AUTH_USER_KEY);
+  }
+}
 /** Fixed ID for the guest profile; chats are stored on this device under it. */
 export const GUEST_USER_ID = 'guest';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
@@ -56,22 +109,25 @@ export async function getEnabledAuthProviders(signal?: AbortSignal): Promise<Ena
   }
 }
 
-/** Read locally customized profile fields; this is not proof of authentication. */
-export function getCurrentUser(): UserProfile | null {
-  try {
-    const data = localStorage.getItem(AUTH_USER_KEY);
-    return data ? JSON.parse(data) as UserProfile : null;
-  } catch {
-    return null;
+/** Read locally customized profile fields for a user ID; this is not proof of authentication. */
+export function getCurrentUser(userId: string): UserProfile | null {
+  const scoped = readProfileFromKey(profileKey(userId));
+  if (scoped?.id === userId) return scoped;
+  const legacy = readProfileFromKey(LEGACY_AUTH_USER_KEY);
+  if (legacy?.id === userId) {
+    if (writeProfileToKey(profileKey(userId), legacy)) {
+      removeStorageKey(LEGACY_AUTH_USER_KEY);
+    }
+    return legacy;
   }
+  return null;
 }
 
-/** Save profile preferences on this device, not in Supabase. */
+/** Save profile preferences on this device keyed by user ID, not in Supabase. */
 export function saveCurrentUser(user: UserProfile): void {
-  try {
-    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-  } catch {
-    console.warn('[Viera Auth] Could not save local profile preferences.');
+  if (!writeProfileToKey(profileKey(user.id), user)) return;
+  if (readProfileFromKey(LEGACY_AUTH_USER_KEY)?.id === user.id) {
+    removeStorageKey(LEGACY_AUTH_USER_KEY);
   }
 }
 
@@ -79,7 +135,7 @@ export function saveCurrentUser(user: UserProfile): void {
 export function profileFromAuthUser(user: User): UserProfile | null {
   const provider = user.app_metadata.provider;
   if (provider !== 'email' && provider !== 'github' && provider !== 'google') return null;
-  const existing = getCurrentUser();
+  const existing = getCurrentUser(user.id);
   if (existing?.id === user.id) return existing;
   const metadata = user.user_metadata;
   const username = typeof metadata.user_name === 'string' ? metadata.user_name : '';
@@ -107,7 +163,7 @@ export function profileFromAuthUser(user: User): UserProfile | null {
 
 /** Build the guest profile. Guests skip Supabase entirely, so nothing is sent to the auth database. */
 function guestProfile(): UserProfile {
-  const saved = getCurrentUser();
+  const saved = getCurrentUser(GUEST_USER_ID);
   if (saved?.id === GUEST_USER_ID) return saved;
   return {
     id: GUEST_USER_ID, email: '', username: '', nickname: 'Guest', picture: '',
@@ -225,12 +281,12 @@ async function signInWithProvider(provider: 'github' | 'google'): Promise<void> 
   if (error) throw error;
 }
 
-/** Sign out of this browser's Supabase session before clearing the local profile. Also ends any guest session. */
+/** Sign out of this browser's Supabase session and end any guest session while keeping per-user profile preferences. */
 export async function logoutUser(): Promise<void> {
   localStorage.removeItem(GUEST_KEY);
   if (supabase) {
     const { error } = await supabase.auth.signOut({ scope: 'local' });
     if (error) throw error;
   }
-  localStorage.removeItem(AUTH_USER_KEY);
+  migrateLegacyProfile();
 }
