@@ -215,15 +215,118 @@ describe('Supabase authentication', () => {
     });
   });
 
-  it('clears the local profile only after successful Supabase logout', async () => {
+  it('preserves saved profile customizations across logout and re-login', async () => {
     const { logoutUser, saveCurrentUser, profileFromAuthUser, getCurrentUser } = await import('../src/services/authService');
-    saveCurrentUser(profileFromAuthUser(githubUser())!);
+    const saved = {
+      ...profileFromAuthUser(githubUser())!,
+      username: 'custom_octo',
+      nickname: 'Custom name',
+      gender: 'non-binary' as const,
+      bio: 'Hello world',
+      picture: 'data:image/webp;base64,avatar',
+      isSetupComplete: true,
+    };
+    saveCurrentUser(saved);
+
     auth.signOut.mockResolvedValueOnce({ error: new Error('Network error') });
     await expect(logoutUser()).rejects.toThrow('Network error');
-    expect(getCurrentUser()).not.toBeNull();
+    expect(getCurrentUser('supabase-user-id')).toEqual(saved);
+
     auth.signOut.mockResolvedValueOnce({ error: null });
     await logoutUser();
-    expect(getCurrentUser()).toBeNull();
+    expect(getCurrentUser('supabase-user-id')).toEqual(saved);
+    expect(profileFromAuthUser(githubUser())).toEqual(saved);
+    expect(profileFromAuthUser(githubUser({ id: 'different-user' }))?.isSetupComplete).toBe(false);
+  });
+
+  it('migrates legacy viera_auth_user on read only for the matching account', async () => {
+    const { profileFromAuthUser, getCurrentUser, saveCurrentUser } = await import('../src/services/authService');
+    const legacyProfile = {
+      ...profileFromAuthUser(githubUser())!,
+      nickname: 'Legacy Name',
+      isSetupComplete: true,
+    };
+    storage.set('viera_auth_user', JSON.stringify(legacyProfile));
+
+    expect(getCurrentUser('different-user')).toBeNull();
+    expect(storage.has('viera_auth_user')).toBe(true);
+
+    saveCurrentUser({
+      ...profileFromAuthUser(githubUser({ id: 'different-user' }))!,
+      nickname: 'Other User',
+      isSetupComplete: true,
+    });
+    expect(storage.has('viera_auth_user')).toBe(true);
+
+    expect(profileFromAuthUser(githubUser())).toEqual(legacyProfile);
+    expect(storage.has('viera_auth_user')).toBe(false);
+    expect(storage.get('viera_profile_supabase-user-id')).toBe(JSON.stringify(legacyProfile));
+  });
+
+  it('migrates legacy viera_auth_user only after successful Supabase logout', async () => {
+    const { logoutUser, profileFromAuthUser, getCurrentUser, saveCurrentUser } = await import('../src/services/authService');
+    const legacyProfile = {
+      ...profileFromAuthUser(githubUser())!,
+      nickname: 'Legacy Before Logout',
+      isSetupComplete: true,
+    };
+    storage.set('viera_auth_user', JSON.stringify(legacyProfile));
+
+    auth.signOut.mockResolvedValueOnce({ error: new Error('Network error') });
+    await expect(logoutUser()).rejects.toThrow('Network error');
+    expect(storage.has('viera_auth_user')).toBe(true);
+    expect(storage.has('viera_profile_supabase-user-id')).toBe(false);
+
+    auth.signOut.mockResolvedValueOnce({ error: null });
+    await logoutUser();
+    expect(storage.has('viera_auth_user')).toBe(false);
+    expect(getCurrentUser('supabase-user-id')).toEqual(legacyProfile);
+
+    const newerProfile = { ...legacyProfile, nickname: 'Newer Name' };
+    saveCurrentUser(newerProfile);
+    storage.set('viera_auth_user', JSON.stringify(legacyProfile));
+    auth.signOut.mockResolvedValueOnce({ error: null });
+    await logoutUser();
+    expect(storage.has('viera_auth_user')).toBe(false);
+    expect(getCurrentUser('supabase-user-id')).toEqual(newerProfile);
+  });
+
+  it('preserves legacy viera_auth_user when migration write fails', async () => {
+    const { profileFromAuthUser, logoutUser } = await import('../src/services/authService');
+    const legacyProfile = {
+      ...profileFromAuthUser(githubUser())!,
+      nickname: 'Legacy Quota',
+      isSetupComplete: true,
+    };
+    const raw = JSON.stringify(legacyProfile);
+    storage.set('viera_auth_user', raw);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: () => { throw new Error('QuotaExceededError'); },
+      removeItem: (key: string) => storage.delete(key),
+    });
+
+    expect(profileFromAuthUser(githubUser())).toEqual(legacyProfile);
+    expect(storage.get('viera_auth_user')).toBe(raw);
+
+    auth.signOut.mockResolvedValueOnce({ error: null });
+    await logoutUser();
+    expect(storage.get('viera_auth_user')).toBe(raw);
+    warnSpy.mockRestore();
+  });
+
+  it('ignores corrupted profile JSON and clears corrupted legacy key on logout', async () => {
+    const { getCurrentUser, profileFromAuthUser, logoutUser } = await import('../src/services/authService');
+    storage.set('viera_profile_supabase-user-id', '{bad-json');
+    storage.set('viera_auth_user', '{also-bad');
+
+    expect(getCurrentUser('supabase-user-id')).toBeNull();
+    expect(profileFromAuthUser(githubUser())?.isSetupComplete).toBe(false);
+
+    auth.signOut.mockResolvedValueOnce({ error: null });
+    await logoutUser();
+    expect(storage.has('viera_auth_user')).toBe(false);
   });
 
   it('listens for session restoration and logout, and unsubscribes on cleanup', async () => {
@@ -258,12 +361,13 @@ describe('Supabase authentication', () => {
     expect(auth.signInWithOAuth).not.toHaveBeenCalled();
   });
 
-  it('keeps guest profile edits and ends the guest session on logout', async () => {
+  it('keeps guest profile edits across logout and ends the guest session', async () => {
     const { startGuestSession, saveCurrentUser, getGuestSession, logoutUser } = await import('../src/services/authService');
     saveCurrentUser({ ...startGuestSession(), nickname: 'Nes' });
     expect(getGuestSession()?.nickname).toBe('Nes');
     auth.signOut.mockResolvedValueOnce({ error: null });
     await logoutUser();
     expect(getGuestSession()).toBeNull();
+    expect(startGuestSession().nickname).toBe('Nes');
   });
 });
