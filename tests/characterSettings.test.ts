@@ -36,6 +36,7 @@ function makeMemory(
     characterId: 'deepseek-chan',
     content,
     category: 'memory',
+    priority: source === 'manual' ? 3 : 2,
     source,
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,

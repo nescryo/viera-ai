@@ -2,6 +2,8 @@ import { getSupabaseClient } from '../authService';
 import { normalizeMemoryCategory } from './memoryReconciler';
 import {
   DEFAULT_MEMORY_CATEGORY,
+  DEFAULT_MEMORY_PRIORITY,
+  normalizeMemoryPriority,
   type SavedMemoryItem,
   type SavedMemorySource,
 } from './memoryTypes';
@@ -14,6 +16,7 @@ export interface RemoteSavedMemoryRow {
   character_id: string;
   content: string;
   category: string;
+  priority?: number | null;
   source: string;
   source_session_id: string | null;
   created_at: number;
@@ -35,6 +38,7 @@ export function memoryToRow(item: SavedMemoryItem): RemoteSavedMemoryRow {
     character_id: item.characterId,
     content: item.content,
     category: item.category,
+    priority: item.priority,
     source: item.source,
     source_session_id: item.sourceSessionId ?? null,
     created_at: item.createdAt,
@@ -50,6 +54,7 @@ export function tombstoneMemoryRow(id: string, deletedAt: number): RemoteSavedMe
     character_id: '',
     content: '',
     category: DEFAULT_MEMORY_CATEGORY,
+    priority: DEFAULT_MEMORY_PRIORITY,
     source: 'manual',
     source_session_id: null,
     created_at: deletedAt,
@@ -66,6 +71,7 @@ export function rowToMemory(row: RemoteSavedMemoryRow): SavedMemoryItem {
     characterId: row.character_id,
     content: row.content,
     category: normalizeMemoryCategory(row.category),
+    priority: normalizeMemoryPriority(row.priority, DEFAULT_MEMORY_PRIORITY),
     source,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -262,7 +268,7 @@ export async function fetchRemoteMemories(userId: string): Promise<RemoteSavedMe
   const { data, error } = await supabase
     .from(TABLE)
     .select(
-      'id,character_id,content,category,source,source_session_id,created_at,updated_at,deleted_at'
+      'id,character_id,content,category,priority,source,source_session_id,created_at,updated_at,deleted_at'
     )
     .eq('user_id', userId);
   if (error) throw error;

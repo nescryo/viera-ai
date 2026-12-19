@@ -8,11 +8,72 @@ export const SAVED_MEMORY_CATEGORIES: readonly SavedMemoryCategory[] = [
 
 export type SavedMemorySource = 'auto' | 'manual';
 
+export type SavedMemoryPriorityLevel = 'low' | 'normal' | 'high';
+
+/** Internal numeric priority stored in backend/storage (1 = low, 2 = normal, 3 = high). */
+export type SavedMemoryPriority = 1 | 2 | 3;
+
+export const DEFAULT_MEMORY_PRIORITY: SavedMemoryPriority = 2;
+
+export const MANUAL_MEMORY_PRIORITY: SavedMemoryPriority = 3;
+
+export const MEMORY_PRIORITY_LEVELS: readonly SavedMemoryPriorityLevel[] = [
+  'low',
+  'normal',
+  'high',
+] as const;
+
+export const MEMORY_PRIORITY_SCORE: Record<SavedMemoryPriorityLevel, SavedMemoryPriority> = {
+  low: 1,
+  normal: 2,
+  high: 3,
+};
+
+/**
+ * Parses a raw LLM, storage, or remote priority value (`low|normal|high` or `1|2|3`).
+ * Returns `undefined` for missing, non-integer, or out-of-range values so callers can fall back safely.
+ */
+export function parseOptionalMemoryPriority(raw: unknown): SavedMemoryPriority | undefined {
+  if (typeof raw === 'number') {
+    if (raw === 1 || raw === 2 || raw === 3) {
+      return raw;
+    }
+    return undefined;
+  }
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().toLowerCase();
+    if (cleaned === 'low' || cleaned === '1') return 1;
+    if (cleaned === 'normal' || cleaned === '2') return 2;
+    if (cleaned === 'high' || cleaned === '3') return 3;
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes a raw priority value into a valid `SavedMemoryPriority` (`1 | 2 | 3`).
+ */
+export function normalizeMemoryPriority(
+  raw: unknown,
+  fallback: SavedMemoryPriority = DEFAULT_MEMORY_PRIORITY
+): SavedMemoryPriority {
+  return parseOptionalMemoryPriority(raw) ?? fallback;
+}
+
+/**
+ * Converts a stored numeric priority into its semantic LLM label (`low`, `normal`, or `high`).
+ */
+export function formatMemoryPriorityLevel(priority: SavedMemoryPriority): SavedMemoryPriorityLevel {
+  if (priority === 3) return 'high';
+  if (priority === 1) return 'low';
+  return 'normal';
+}
+
 export interface SavedMemoryItem {
   id: string;
   characterId: string;
   content: string;
   category: SavedMemoryCategory;
+  priority: SavedMemoryPriority;
   source: SavedMemorySource;
   sourceSessionId?: string;
   createdAt: number;
@@ -32,8 +93,14 @@ export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
 };
 
 export type MemoryOperation =
-  | { op: 'add'; content: string; category: SavedMemoryCategory }
-  | { op: 'update'; id: string; content: string; category?: SavedMemoryCategory }
+  | { op: 'add'; content: string; category: SavedMemoryCategory; priority?: SavedMemoryPriority }
+  | {
+      op: 'update';
+      id: string;
+      content: string;
+      category?: SavedMemoryCategory;
+      priority?: SavedMemoryPriority;
+    }
   | { op: 'delete'; id: string };
 
 export interface MemoryMutationBatch {

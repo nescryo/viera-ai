@@ -9,9 +9,14 @@ import {
   resolveSavedMemoryTokenCap,
 } from '../src/services/memory/memoryReconciler';
 import {
+  DEFAULT_MEMORY_PRIORITY,
+  MANUAL_MEMORY_PRIORITY,
   MAX_MEMORY_ITEM_CHARS,
   MAX_MEMORY_OPS_PER_TURN,
   MAX_SAVED_MEMORIES_PER_CHARACTER,
+  formatMemoryPriorityLevel,
+  normalizeMemoryPriority,
+  parseOptionalMemoryPriority,
   type SavedMemoryItem,
 } from '../src/services/memory/memoryTypes';
 
@@ -25,6 +30,7 @@ function makeMemory(
     characterId: 'deepseek-chan',
     content,
     category: 'memory',
+    priority: DEFAULT_MEMORY_PRIORITY,
     source: 'auto',
     createdAt: 1_000,
     updatedAt: 1_000,
@@ -57,6 +63,36 @@ describe('normalizeMemoryCategory', () => {
   });
 });
 
+describe('memory priority helpers', () => {
+  it('parses low/normal/high labels and 1..3 integers strictly and rejects invalid values', () => {
+    expect(parseOptionalMemoryPriority('low')).toBe(1);
+    expect(parseOptionalMemoryPriority(' NORMAL ')).toBe(2);
+    expect(parseOptionalMemoryPriority('HIGH')).toBe(3);
+    expect(parseOptionalMemoryPriority('1')).toBe(1);
+    expect(parseOptionalMemoryPriority('2')).toBe(2);
+    expect(parseOptionalMemoryPriority('3')).toBe(3);
+    expect(parseOptionalMemoryPriority(1)).toBe(1);
+    expect(parseOptionalMemoryPriority(2)).toBe(2);
+    expect(parseOptionalMemoryPriority(3)).toBe(3);
+
+    expect(parseOptionalMemoryPriority(0)).toBeUndefined();
+    expect(parseOptionalMemoryPriority(4)).toBeUndefined();
+    expect(parseOptionalMemoryPriority(999)).toBeUndefined();
+    expect(parseOptionalMemoryPriority(2.5)).toBeUndefined();
+    expect(parseOptionalMemoryPriority('urgent')).toBeUndefined();
+    expect(parseOptionalMemoryPriority(null)).toBeUndefined();
+    expect(parseOptionalMemoryPriority(undefined)).toBeUndefined();
+
+    expect(normalizeMemoryPriority('high')).toBe(3);
+    expect(normalizeMemoryPriority('unknown')).toBe(DEFAULT_MEMORY_PRIORITY);
+    expect(normalizeMemoryPriority(5, 3)).toBe(3);
+
+    expect(formatMemoryPriorityLevel(1)).toBe('low');
+    expect(formatMemoryPriorityLevel(2)).toBe('normal');
+    expect(formatMemoryPriorityLevel(3)).toBe('high');
+  });
+});
+
 describe('parseMemoryExtractorResponse', () => {
   const shortMap = new Map([
     ['m1', 'real-id-1'],
@@ -68,8 +104,8 @@ describe('parseMemoryExtractorResponse', () => {
 \`\`\`json
 {
   "operations": [
-    { "op": "add", "category": "hobby", "content": "Plays acoustic guitar on weekends" },
-    { "op": "update", "id": "m1", "content": "Drinks black coffee without sugar" },
+    { "op": "add", "category": "hobby", "priority": "low", "content": "Plays acoustic guitar on weekends" },
+    { "op": "update", "id": "m1", "priority": "high", "content": "Drinks black coffee without sugar" },
     { "op": "delete", "id": "M2" }
   ]
 }
@@ -77,9 +113,17 @@ describe('parseMemoryExtractorResponse', () => {
 Hope that helps!`;
 
     expect(parseMemoryExtractorResponse(raw, shortMap)).toEqual([
-      { op: 'add', category: 'memory', content: 'Plays acoustic guitar on weekends' },
-      { op: 'update', id: 'real-id-1', content: 'Drinks black coffee without sugar' },
+      { op: 'add', category: 'memory', priority: 1, content: 'Plays acoustic guitar on weekends' },
+      { op: 'update', id: 'real-id-1', priority: 3, content: 'Drinks black coffee without sugar' },
       { op: 'delete', id: 'real-id-2' },
+    ]);
+  });
+
+  it('omits invalid priority values so updates do not downgrade existing memories', () => {
+    const raw = '{"operations":[{"op":"add","priority":"urgent","content":"Lives in Depok"},{"op":"update","id":"m1","priority":99,"content":"Drinks espresso"}]}';
+    expect(parseMemoryExtractorResponse(raw, shortMap)).toEqual([
+      { op: 'add', category: 'memory', content: 'Lives in Depok' },
+      { op: 'update', id: 'real-id-1', content: 'Drinks espresso' },
     ]);
   });
 
@@ -382,6 +426,47 @@ describe('reconcileMemoryOperations', () => {
       'Building Viera Live2D companion app with React and TypeScript and Supabase'
     );
   });
+  it('assigns default priority 2 for auto adds and 3 for manual adds, and supports priority-only updates', () => {
+    const autoResult = reconcileMemoryOperations(
+      [],
+      'deepseek-chan',
+      [
+        { op: 'add', category: 'memory', content: 'Likes green tea' },
+        { op: 'add', category: 'memory', priority: 1, content: 'Watches sci-fi occasionally' },
+      ],
+      { now: 1_000, source: 'auto', createId: (() => { let i = 0; return () => `a-${++i}`; })() }
+    );
+    expect(autoResult.nextAllItems.find((m) => m.id === 'a-1')?.priority).toBe(DEFAULT_MEMORY_PRIORITY);
+    expect(autoResult.nextAllItems.find((m) => m.id === 'a-2')?.priority).toBe(1);
+
+    const manualResult = reconcileMemoryOperations(
+      autoResult.nextAllItems,
+      'deepseek-chan',
+      [{ op: 'add', category: 'memory', content: 'Always answer in Indonesian' }],
+      { now: 2_000, source: 'manual', createId: () => 'm-1' }
+    );
+    expect(manualResult.nextAllItems.find((m) => m.id === 'm-1')?.priority).toBe(MANUAL_MEMORY_PRIORITY);
+
+    // Updating content without priority preserves existing priority
+    const editTextOnly = reconcileMemoryOperations(
+      manualResult.nextAllItems,
+      'deepseek-chan',
+      [{ op: 'update', id: 'm-1', content: 'Always answer concisely in Indonesian' }],
+      { now: 3_000 }
+    );
+    expect(editTextOnly.nextAllItems.find((m) => m.id === 'm-1')?.priority).toBe(MANUAL_MEMORY_PRIORITY);
+
+    // Updating priority alone still applies and records the Undo snapshot
+    const reprioritizeOnly = reconcileMemoryOperations(
+      editTextOnly.nextAllItems,
+      'deepseek-chan',
+      [{ op: 'update', id: 'a-1', content: 'Likes green tea', priority: 3 }],
+      { now: 4_000, createId: () => 'batch-p' }
+    );
+    expect(reprioritizeOnly.batch).not.toBeNull();
+    expect(reprioritizeOnly.nextAllItems.find((m) => m.id === 'a-1')?.priority).toBe(3);
+    expect(reprioritizeOnly.batch?.previousAffectedItems[0].priority).toBe(2);
+  });
 });
 
 describe('resolveSavedMemoryTokenCap', () => {
@@ -402,38 +487,43 @@ describe('formatSavedMemoriesForPrompt', () => {
     expect(formatSavedMemoriesForPrompt([makeMemory('1', 'Likes coffee')], 'Ari', 0)).toBe('');
   });
 
-  it('sorts all memories equally by newest updatedAt within token budget', () => {
+  it('prioritizes higher priority first, then newest updatedAt, without exposing scores in prompt', () => {
     const now = new Date(2026, 11, 8, 14, 30, 0).getTime();
     const dayMs = 86_400_000;
     const items: SavedMemoryItem[] = [
-      makeMemory('old-item', 'Older preference item about movies and cinema', {
-        updatedAt: now - 5 * dayMs,
+      makeMemory('low-new', 'Enjoys sci-fi movies on Friday nights', {
+        priority: 1,
+        updatedAt: now - 5 * 60_000,
       }),
-      makeMemory('mid-item', 'Working on Viera Live2D companion application', {
+      makeMemory('high-old', 'Always reply concisely in Indonesian', {
+        priority: 3,
+        updatedAt: now - 10 * dayMs,
+      }),
+      makeMemory('normal-mid', 'Working on Viera Live2D companion application', {
+        priority: 2,
         updatedAt: now - dayMs,
-      }),
-      makeMemory('new-item', 'Always reply concisely in Indonesian', {
-        updatedAt: now - 10 * 60_000,
       }),
     ];
 
     const full = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now);
     expect(full).toContain('[SAVED MEMORIES ABOUT ARI (FROM PREVIOUS CONVERSATIONS)]:');
-    const newIdx = full.indexOf('- (today) Always reply concisely in Indonesian');
-    const midIdx = full.indexOf('- (yesterday) Working on Viera Live2D companion application');
-    const oldIdx = full.indexOf('- (5 days ago) Older preference item about movies and cinema');
-    expect(newIdx).toBeGreaterThan(-1);
-    expect(midIdx).toBeGreaterThan(newIdx);
-    expect(oldIdx).toBeGreaterThan(midIdx);
+    const highIdx = full.indexOf('- (10 days ago) Always reply concisely in Indonesian');
+    const normalIdx = full.indexOf('- (yesterday) Working on Viera Live2D companion application');
+    const lowIdx = full.indexOf('- (today) Enjoys sci-fi movies on Friday nights');
+    expect(highIdx).toBeGreaterThan(-1);
+    expect(normalIdx).toBeGreaterThan(highIdx);
+    expect(lowIdx).toBeGreaterThan(normalIdx);
+    expect(full).not.toContain('priority');
     expect(full).not.toContain('User-Defined Scenario & Lorebook');
 
     const withLore = formatSavedMemoriesForPrompt(items, 'Ari', 600, 1, now, true);
     expect(withLore).toContain('User-Defined Scenario & Lorebook above, the Lorebook takes precedence');
 
-    // Tight budget should keep newest items first and never exceed maxTokens
+    // Tight budget should keep high-priority item even though it is the oldest
     const tightBudget = 90;
     const tight = formatSavedMemoriesForPrompt(items, 'Ari', tightBudget, 1, now);
     expect(tight).toContain('Always reply concisely in Indonesian');
+    expect(tight).not.toContain('Enjoys sci-fi movies on Friday nights');
     expect(estimateTextTokens(tight)).toBeLessThanOrEqual(tightBudget);
   });
 });

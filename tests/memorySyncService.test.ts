@@ -47,6 +47,7 @@ function memory(
     characterId: 'deepseek-chan',
     content: `Memory ${id}`,
     category: 'memory',
+    priority: 2,
     source: 'manual',
     createdAt: Number(id) || 100,
     updatedAt,
@@ -58,19 +59,26 @@ describe('memoryToRow / rowToMemory / tombstoneMemoryRow', () => {
   it('round-trips a saved memory with and without sourceSessionId', () => {
     const withSession = memory('10', 200, {
       category: 'memory',
+      priority: 3,
       source: 'auto',
       sourceSessionId: 'sess-42',
     });
     expect(rowToMemory(memoryToRow(withSession))).toEqual(withSession);
 
-    const withoutSession = memory('11', 210);
+    const withoutSession = memory('11', 210, { priority: 1 });
     expect(rowToMemory(memoryToRow(withoutSession))).toEqual(withoutSession);
+
+    const legacyRow = { ...memoryToRow(memory('12', 220)) };
+    delete legacyRow.priority;
+    expect(rowToMemory(legacyRow).priority).toBe(2);
+    expect(rowToMemory({ ...legacyRow, priority: 99 }).priority).toBe(2);
   });
 
   it('blanks content on tombstone rows so deleted memories do not linger remotely', () => {
     const row = tombstoneMemoryRow('mem-9', 9_000);
     expect(row.id).toBe('mem-9');
     expect(row.content).toBe('');
+    expect(row.priority).toBe(2);
     expect(row.deleted_at).toBe(9_000);
     expect(row.updated_at).toBe(9_000);
   });
@@ -214,6 +222,22 @@ describe('memoryStorageService', () => {
 
     const charOnly = getCharacterMemories(GUEST_USER_ID, 'deepseek-chan');
     expect(charOnly.map((m) => m.id)).toEqual(['b', 'a']);
+  });
+
+  it('normalizes legacy or invalid stored priorities to normal (2) while preserving valid values', () => {
+    const raw = [
+      { ...memory('legacy', 100), priority: undefined },
+      { ...memory('invalid', 200), priority: 5 },
+      memory('high', 300, { priority: 3 }),
+      memory('low', 400, { priority: 1 }),
+    ];
+    storage.set(`viera_saved_memories_${GUEST_USER_ID}`, JSON.stringify(raw));
+
+    const loaded = new Map(getSavedMemories(GUEST_USER_ID).map((m) => [m.id, m.priority]));
+    expect(loaded.get('legacy')).toBe(2);
+    expect(loaded.get('invalid')).toBe(2);
+    expect(loaded.get('high')).toBe(3);
+    expect(loaded.get('low')).toBe(1);
   });
 
   it('defaults and persists per-user memory settings', () => {

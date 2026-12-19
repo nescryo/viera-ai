@@ -10,7 +10,7 @@ When Supabase is configured, chat history and saved memories sync automatically 
 
 ## Option A: Local Supabase with Docker (recommended after `git clone`)
 
-This runs a full local Supabase stack (Auth + Postgres + Studio) on your machine using [supabase/config.toml](../supabase/config.toml) and automatically applies the sync migrations in [supabase/migrations/20261124000000_create_chat_sessions.sql](../supabase/migrations/20261124000000_create_chat_sessions.sql) and [supabase/migrations/20261207000000_create_saved_memories.sql](../supabase/migrations/20261207000000_create_saved_memories.sql).
+This runs a full local Supabase stack (Auth + Postgres + Studio) on your machine using [supabase/config.toml](../supabase/config.toml) and automatically applies the sync migrations in [supabase/migrations/20261124000000_create_chat_sessions.sql](../supabase/migrations/20261124000000_create_chat_sessions.sql), [supabase/migrations/20261207000000_create_saved_memories.sql](../supabase/migrations/20261207000000_create_saved_memories.sql), and [supabase/migrations/20261219000000_add_saved_memories_priority.sql](../supabase/migrations/20261219000000_add_saved_memories_priority.sql).
 
 ### 1. Start local Supabase
 
