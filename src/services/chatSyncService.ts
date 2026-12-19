@@ -158,29 +158,6 @@ export function selectSessionsToPush(sessions: ChatSession[], pushedAt: Map<stri
   );
 }
 
-function getEnabledKey(userId: string): string {
-  return `viera_cloud_sync_${userId}`;
-}
-
-/** Whether the user opted in to cloud sync on this device. Off by default. */
-export function isCloudSyncEnabled(userId: string): boolean {
-  try {
-    return localStorage.getItem(getEnabledKey(userId)) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** Save the user's cloud sync choice on this device. */
-export function setCloudSyncEnabled(userId: string, enabled: boolean): void {
-  try {
-    if (enabled) localStorage.setItem(getEnabledKey(userId), '1');
-    else localStorage.removeItem(getEnabledKey(userId));
-  } catch {
-    console.warn('[Viera Sync] Could not save the cloud sync setting.');
-  }
-}
-
 /** True when Supabase is configured in this build. */
 export function isCloudSyncAvailable(): boolean {
   return getSupabaseClient() !== null;

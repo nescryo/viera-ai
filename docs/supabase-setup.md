@@ -4,7 +4,7 @@ Supabase is **optional** in Viera. You can skip this entire guide and use **Cont
 
 When Supabase is configured, **Email & Password** sign-in works with no OAuth secrets required. **GitHub** and **Google** OAuth are also optional; the sign-in modal automatically shows only the providers enabled on your Supabase instance.
 
-Chat history, saved memories, and profile preferences stay on your device by default. Signed-in users can optionally enable **Settings → Chat → Sync chats & memories to the cloud**.
+When Supabase is configured, chat history and saved memories sync automatically for signed-in users (Guest mode stays local on your device). API keys and profile preferences stay on your device.
 
 ---
 
@@ -120,14 +120,12 @@ Supabase enables the **Email** provider by default (Authentication → Sign In /
 
 Client secrets belong in the Supabase dashboard (or non-`VITE_` local env vars for Docker) only. Never put them in `VITE_` variables or commit them to the repo.
 
-### 6. Optional: Cloud chat & memory sync
+### 6. Cloud chat & memory sync
 
-If you want your chat sessions and saved memories to sync across devices when signed in:
+Chat sessions and saved memories sync automatically across devices when signed in with Supabase configured (Guest mode stays local on each device). Apply the `public.chat_sessions` and `public.saved_memories` tables and Row-Level Security policies using either:
 
-1. Apply the `public.chat_sessions` and `public.saved_memories` tables and Row-Level Security policies using either:
-   - Supabase CLI (`npx supabase link` then `npx supabase db push --remote`, or `npx supabase db push` on CLI v2), **or**
-   - Supabase Dashboard → **SQL Editor**, running both [docs/supabase-chat-sync.sql](supabase-chat-sync.sql) and [docs/supabase-memory-sync.sql](supabase-memory-sync.sql).
-2. Sign in to Viera, open **Settings → Chat**, and turn on **Sync chats & memories to the cloud**.
+- Supabase CLI (`npx supabase link` then `npx supabase db push --remote`, or `npx supabase db push` on CLI v2), **or**
+- Supabase Dashboard → **SQL Editor**, running both [docs/supabase-chat-sync.sql](supabase-chat-sync.sql) and [docs/supabase-memory-sync.sql](supabase-memory-sync.sql).
 
 API keys and profile preferences remain stored locally on each device and are never synced to Supabase.
 

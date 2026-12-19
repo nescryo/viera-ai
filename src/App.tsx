@@ -22,7 +22,7 @@ import { getProviderById, AI_PROVIDERS } from './data/aiProviders';
 import { getSavedView, saveView } from './services/viewStateService';
 import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGuestSession, GUEST_USER_ID } from './services/authService';
 import { getCustomCharacterName, saveCustomCharacterName } from './services/characterNameService';
-import { isCloudSyncAvailable, isCloudSyncEnabled, setCloudSyncEnabled } from './services/chatSyncService';
+import { isCloudSyncAvailable } from './services/chatSyncService';
 import { getSession, getSessions } from './services/historyService';
 import { soundService } from './services/soundService';
 import { shouldEvaluateTurnForMemory } from './services/memory/memoryGate';
@@ -163,15 +163,10 @@ export function App() {
   const { toasts, addToast, removeToast } = useToasts();
   const { isSpeaking, activeSpeakingId, speakMessage, stopSpeaking } = useSpeechAudio();
 
-  // Cloud sync (chats & saved memories): opt-in per signed-in user, stored on this device
-  const canCloudSync = Boolean(userProfile && userProfile.id !== GUEST_USER_ID && isCloudSyncAvailable());
-  const [, setCloudSyncVersion] = useState(0);
-  const cloudSyncEnabled = canCloudSync && userProfile ? isCloudSyncEnabled(userProfile.id) : false;
-  const handleToggleCloudSync = (enabled: boolean) => {
-    if (!userProfile) return;
-    setCloudSyncEnabled(userProfile.id, enabled);
-    setCloudSyncVersion((v) => v + 1);
-  };
+  // Cloud sync (chats & saved memories): always active for signed-in users when Supabase is configured
+  const cloudSyncEnabled = Boolean(
+    userProfile && userProfile.id !== GUEST_USER_ID && isCloudSyncAvailable()
+  );
   const lastSyncErrorAt = useRef(0);
   const handleSyncError = useCallback(() => {
     // One toast per minute at most, so a long outage does not flood the screen
@@ -906,7 +901,6 @@ export function App() {
             apiConfig={apiConfig}
             onSaveConfig={handleSaveConfig}
             onClose={() => setActiveModal(null)}
-            cloudSync={canCloudSync ? { enabled: cloudSyncEnabled, onChange: handleToggleCloudSync } : undefined}
             initialTab={settingsInitialTab}
             character={{
               persona: currentPersona,

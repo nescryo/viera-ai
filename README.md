@@ -58,7 +58,7 @@ Before you begin, make sure you have the following installed on your computer:
 Open **Settings** inside the app to configure the AI and the voice. Your choices are saved in your browser (`localStorage`) and are not sent anywhere except the provider you configure.
 
 - **AI provider**: choose a provider, enter your API key, and pick a model. Keys are not read from `.env`.
-- **Sync chats to the cloud**: available in **Chat** settings when signed in with Supabase configured; optionally syncs chat sessions across devices (automatically set up by `npx supabase start`, or run [docs/supabase-chat-sync.sql](docs/supabase-chat-sync.sql) once in your Supabase Cloud SQL Editor).
+- **Cloud chat & memory sync**: enabled automatically for signed-in users when Supabase is configured, syncing chat sessions and saved memories across devices (automatically set up by `npx supabase start`, or run [docs/supabase-chat-sync.sql](docs/supabase-chat-sync.sql) and [docs/supabase-memory-sync.sql](docs/supabase-memory-sync.sql) once in your Supabase Cloud SQL Editor). Guest mode stays local on your device.
 - **Voice mode**:
   - *Follow chat*: speaks in the same language as the reply.
   - *Japanese Dubbing*: always speaks with the Japanese voice.

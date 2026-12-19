@@ -10,7 +10,6 @@ import { useTtsModelCatalog } from '../../hooks/useTtsModelCatalog';
 import { DEFAULT_CHARACTER_PACKAGE } from '../../characters/registry';
 import { AiSection, type ValidationStatus } from './settings/AiSection';
 import { VoiceEngineFields } from './settings/VoiceEngineFields';
-import { CloudSyncToggle } from './settings/CloudSyncToggle';
 import { CharacterSection, type CharacterSectionProps } from './settings/CharacterSection';
 import './forms/forms.css';
 import './settings/settings.css';
@@ -21,8 +20,6 @@ interface SettingsModalProps {
   apiConfig: ApiConfig;
   onSaveConfig: (newConfig: ApiConfig) => void;
   onClose: () => void;
-  /** Cloud sync switch state. Omitted for guests or when Supabase is not configured. */
-  cloudSync?: { enabled: boolean; onChange: (enabled: boolean) => void };
   /** Initial tab to display when opening settings. Defaults to 'chat'. */
   initialTab?: SettingsTab;
   /** Character identity, long-term memory, and saved notes props rendered inside the Character tab. */
@@ -39,7 +36,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   apiConfig,
   onSaveConfig,
   onClose,
-  cloudSync,
   initialTab = 'chat',
   character
 }) => {
@@ -538,10 +534,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onModelChange={setModel}
                 availableModels={availableModels}
               />
-              )}
-
-              {activeTab === 'chat' && cloudSync && (
-                <CloudSyncToggle enabled={cloudSync.enabled} onChange={cloudSync.onChange} />
               )}
 
               {activeTab === 'voice' && (
