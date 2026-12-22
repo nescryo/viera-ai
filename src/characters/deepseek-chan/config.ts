@@ -85,11 +85,15 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
   },
   emotions: {
     relaxed: {},
+    // Drive ParamBrowLY2/ParamBrowRY2 and Press directly so both asymmetrical brows stay visible below the bangs.
     confused: {
-      ParamBrowLY: 0.85,
-      ParamBrowRY: -0.5,
-      ParamBrowLAngle: 0.65,
-      ParamBrowRAngle: -0.35,
+      ParamBrowLY: -0.35,
+      ParamBrowRY: -1,
+      ParamBrowLY2: -0.35,
+      ParamBrowRY2: -1,
+      Press: 0.5,
+      ParamBrowLAngle: 0.55,
+      ParamBrowRAngle: -0.5,
       LEyeSquint: 0.15,
       REyeSquint: 0.35,
       ParamMouthForm: -0.35,
