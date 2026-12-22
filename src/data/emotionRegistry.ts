@@ -27,6 +27,12 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
     description: 'Calm, gentle, peaceful listening, casual friendly conversation',
     isDefault: true
   },
+  {
+    id: 'confused',
+    label: 'Confused',
+    category: 'neutral',
+    description: 'Puzzled, thinking, perplexed, tilting head in curiosity or mild bewilderment'
+  },
 
   // 2. POSITIVE
   {
@@ -34,6 +40,12 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
     label: 'Happy',
     category: 'positive',
     description: 'Joyful, cheerful, lively, laughing, genuine warmth and delight'
+  },
+  {
+    id: 'excited',
+    label: 'Excited',
+    category: 'positive',
+    description: 'Thrilled, ecstatic, enthusiastic, beaming or laughing aloud with high energy'
   },
   {
     id: 'teasing',
@@ -72,16 +84,28 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
 
   // 4. TENSION & HIGH AROUSAL
   {
+    id: 'suspicious',
+    label: 'Suspicious',
+    category: 'tension',
+    description: 'Doubtful, skeptical, scrutinizing, narrowed side-eye at a questionable claim'
+  },
+  {
+    id: 'annoyed',
+    label: 'Annoyed',
+    category: 'tension',
+    description: 'Mildly irritated, exasperated, unamused, grumbling without full anger'
+  },
+  {
     id: 'terrified',
     label: 'Terrified',
     category: 'tension',
-    description: 'High anxiety, fear, horror, high-stakes danger, trembling panic'
+    description: 'High anxiety, fear, heavy shock, panic, or horror'
   },
   {
     id: 'surprised',
     label: 'Surprised',
     category: 'tension',
-    description: 'Shocked, astonished, wide eyes, gasping, unexpected realization'
+    description: 'Startled, astonished, wide-eyed surprise or unexpected realization'
   },
   {
     id: 'angry',
@@ -91,6 +115,12 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
   },
 
   // 5. SORROW
+  {
+    id: 'worried',
+    label: 'Worried',
+    category: 'sorrow',
+    description: 'Concerned, uneasy, anxious empathy, gently fretful without heavy grief'
+  },
   {
     id: 'sad',
     label: 'Sad',

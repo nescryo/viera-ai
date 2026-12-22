@@ -407,6 +407,44 @@ export function computeEmotionMoodOffsets(
   let headTilt = 0;
 
   switch (base) {
+    case 'excited':
+      swayScale = 1 + 0.3 * w;
+      earPerk += 0.45 * w;
+      earFlare += 0.22 * w;
+      postureY += 2.6 * w;
+      shoulderY -= 3.5 * w;
+      headPitch += 1.5 * w;
+      headTilt += 3.2 * w;
+      break;
+    case 'confused':
+      swayScale = 1 - 0.08 * w;
+      earPerk += 0.1 * w;
+      headTilt += 6.0 * w;
+      headPitch += 0.8 * w;
+      break;
+    case 'suspicious':
+      swayScale = 1 - 0.2 * w;
+      earPerk -= 0.18 * w;
+      earFlare -= 0.12 * w;
+      headPitch -= 1.8 * w;
+      headTilt -= 2.0 * w;
+      shoulderY += 2.5 * w;
+      break;
+    case 'annoyed':
+      swayScale = 1 - 0.16 * w;
+      earPerk -= 0.2 * w;
+      earFlare -= 0.14 * w;
+      headPitch -= 1.2 * w;
+      shoulderY += 3.5 * w;
+      break;
+    case 'worried':
+      swayScale = 1 - 0.22 * w;
+      earPerk -= 0.3 * w;
+      earFlare -= 0.16 * w;
+      postureY -= 1.5 * w;
+      headPitch -= 2.4 * w;
+      shoulderY += 2.0 * w;
+      break;
     case 'happy':
       swayScale = 1 + 0.18 * w;
       earPerk += 0.28 * w;
@@ -465,7 +503,8 @@ export function computeEmotionMoodOffsets(
       earFlare -= 0.32 * w;
       postureY -= 3.2 * w;
       shoulderY += 11.0 * w;
-      headPitch -= 2.5 * w;
+      headPitch -= 4.5 * w;
+      headTilt += 2.5 * w;
       break;
     default:
       break;

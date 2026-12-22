@@ -301,6 +301,41 @@ const BENCHMARK_CASES = [
     description: 'Checks the +cold-sweat binary overlay.',
     customLore: '',
     userPrompt: 'Wait, did you just delete my homework file by accident?'
+  },
+  {
+    id: 'emotion-excited',
+    title: 'Case 12: Expression — big win (expects excited)',
+    description: 'Checks high-energy positive base emotion without intensity syntax.',
+    customLore: '',
+    userPrompt: 'WE WON FIRST PLACE IN THE NATIONAL COMPETITION!'
+  },
+  {
+    id: 'emotion-confused',
+    title: 'Case 13: Expression — puzzle / nonsense (expects confused)',
+    description: 'Checks the confused base emotion.',
+    customLore: '',
+    userPrompt: 'If purple tastes like Thursday, how many corners does a circle have?'
+  },
+  {
+    id: 'emotion-suspicious',
+    title: 'Case 14: Expression — questionable claim (expects suspicious)',
+    description: 'Checks the suspicious base emotion replacing eye-squint combos.',
+    customLore: '',
+    userPrompt: 'I swear I did not eat the last slice of cake. The cat opened the fridge and blamed me.'
+  },
+  {
+    id: 'emotion-annoyed',
+    title: 'Case 15: Expression — mild irritation (expects annoyed)',
+    description: 'Checks the annoyed base emotion distinct from full angry.',
+    customLore: '',
+    userPrompt: 'Hey, poke poke poke poke poke... are you listening yet?'
+  },
+  {
+    id: 'emotion-worried',
+    title: 'Case 16: Expression — anxious concern (expects worried)',
+    description: 'Checks the worried base emotion distinct from heavy sad.',
+    customLore: '',
+    userPrompt: 'I have been feeling dizzy since morning and my presentation is in an hour.'
   }
 ];
 

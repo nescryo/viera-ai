@@ -201,19 +201,31 @@ describe('Expression Validator Suite', () => {
   });
 
   describe('generateExpressionPromptSection', () => {
-    it('includes currentMood, 9 base emotions, 4 binary overlays, and 4 eye symbols', () => {
+    it('includes currentMood, 14 base emotions, 4 binary overlays, and 4 eye symbols', () => {
       const prompt = generateExpressionPromptSection('teasing');
 
       expect(prompt).toContain('Current mood: "teasing"');
-      for (const id of ['relaxed', 'happy', 'teasing', 'pouting', 'jealous', 'terrified', 'surprised', 'angry', 'sad']) {
+      for (const id of [
+        'relaxed', 'confused', 'happy', 'excited', 'teasing', 'pouting', 'jealous',
+        'suspicious', 'annoyed', 'terrified', 'surprised', 'angry', 'worried', 'sad'
+      ]) {
         expect(prompt).toContain(`- ${id}:`);
       }
+      expect(prompt).not.toContain('- shocked:');
       for (const id of ['blush', 'gloom', 'tears', 'cold-sweat']) {
         expect(prompt).toContain(`- ${id}:`);
       }
       for (const id of ['spiral-eyes', 'heart-eyes', 'squeeze-eyes', 'deadpan-eyes']) {
         expect(prompt).toContain(`- ${id}:`);
       }
+    });
+
+    it('parses the 5 Phase 2 base emotions and binary overlay combos', () => {
+      expect(extractAndValidateExpression('[excited+blush] We won!').emotion).toBe('excited+blush');
+      expect(extractAndValidateExpression('[worried+cold-sweat] Are you okay?').emotion).toBe('worried+cold-sweat');
+      expect(extractAndValidateExpression('[confused] Wait, what?').emotion).toBe('confused');
+      expect(extractAndValidateExpression('[suspicious] Really now?').emotion).toBe('suspicious');
+      expect(extractAndValidateExpression('[annoyed+gloom] Seriously...').emotion).toBe('annoyed+gloom');
     });
 
     it('omits legacy modifiers, macro aliases, and intensity examples', () => {

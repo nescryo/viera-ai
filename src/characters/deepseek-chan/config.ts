@@ -85,6 +85,18 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
   },
   emotions: {
     relaxed: {},
+    confused: {
+      ParamBrowLY: 0.85,
+      ParamBrowRY: -0.5,
+      ParamBrowLAngle: 0.65,
+      ParamBrowRAngle: -0.35,
+      LEyeSquint: 0.15,
+      REyeSquint: 0.35,
+      ParamMouthForm: -0.35,
+      MouthX: -0.4,
+      Mouthpucker: 0.5,
+      MouthPuckerWiden: -0.25
+    },
     happy: {
       EyeSmile: 1,
       ParamMouthForm: 1,
@@ -93,6 +105,17 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       ParamBrowLY: 0.35,
       ParamBrowRY: 0.35,
       key7: 0.18
+    },
+    excited: {
+      EyeSmile: 1,
+      ParamMouthForm: 1,
+      MouthSmile_L: 1,
+      MouthSmile_R: 1,
+      ParamBrowLY: 0.85,
+      ParamBrowRY: 0.85,
+      ParamBrowLAngle: 0.35,
+      ParamBrowRAngle: 0.35,
+      key7: 0.28
     },
     teasing: {
       EyeSmile: 0.65,
@@ -135,30 +158,64 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       REyeSquint: 0.7,
       key7: 0.25
     },
+    suspicious: {
+      LEyeSquint: 0.95,
+      REyeSquint: 0.95,
+      ParamBrowLY: -0.6,
+      ParamBrowRY: -0.45,
+      ParamBrowLAngle: -0.45,
+      ParamBrowRAngle: -0.35,
+      ParamMouthForm: -0.3,
+      MouthX: 0.35,
+      MouthPressLipOpen: 0.35
+    },
+    annoyed: {
+      ParamBrowLY: -0.55,
+      ParamBrowRY: -0.55,
+      ParamBrowLAngle: -0.3,
+      ParamBrowRAngle: -0.3,
+      LEyeSquint: 0.6,
+      REyeSquint: 0.6,
+      ParamMouthForm: -0.5,
+      MouthX: -0.3,
+      MouthPressLipOpen: 0.45
+    },
     terrified: {
       ShockL: 1,
       ShockR: 1,
       BrowInnerUp: 1,
-      ParamBrowLY: 0.65,
-      ParamBrowRY: 0.65,
+      ParamBrowLY: 0.85,
+      ParamBrowRY: 0.85,
+      ParamBrowLAngle: 0.75,
+      ParamBrowRAngle: 0.75,
       ParamMouthForm: -1,
-      MouthFunnel: 0.25
+      MouthPuckerWiden: 0.7,
+      NoseNeer: 0.25
     },
     surprised: {
       ParamBrowLY: 1,
       ParamBrowRY: 1,
-      ShockL: 0.55,
-      ShockR: 0.55,
-      ParamMouthForm: -0.2,
       MouthFunnel: 0.65
     },
     angry: {
       ParamBrowLY: -1,
       ParamBrowRY: -1,
-      ParamMouthForm: -0.85,
-      LEyeSquint: 0.45,
-      REyeSquint: 0.45,
-      NoseNeer: 0.4
+      ParamBrowLAngle: -0.8,
+      ParamBrowRAngle: -0.8,
+      ParamMouthForm: -1,
+      LEyeSquint: 0.55,
+      REyeSquint: 0.55,
+      NoseNeer: 0.8
+    },
+    worried: {
+      BrowInnerUp: 0.9,
+      ParamBrowLY: 0.4,
+      ParamBrowRY: 0.4,
+      ParamBrowLAngle: 0.4,
+      ParamBrowRAngle: 0.4,
+      ParamMouthForm: -0.8,
+      Mouthpucker: 0.15,
+      MouthPressLipOpen: 0.15
     },
     sad: {
       BrowInnerUp: 1,
@@ -196,15 +253,19 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
     closeBy: { 'eye-squint': 0.4 },
     openBy: { 'shock-eyes': 0.45 },
     baseCloseBy: {
+      confused: 0.08,
       teasing: 0.24,
       pouting: 0.15,
       jealous: 0.28,
-      angry: 0.14,
+      suspicious: 0.38,
+      annoyed: 0.28,
+      angry: 0.2,
       sad: 0.12
     },
     baseOpenBy: {
+      excited: 0.12,
       surprised: 0.45,
-      terrified: 0.45
+      terrified: 0.5
     },
     maxScale: 1.5
   },
@@ -212,8 +273,11 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
   mouthOpen: {
     base: {
       happy: 0.16,
+      excited: 0.58,
+      worried: 0.16,
+      angry: 0.2,
       surprised: 0.38,
-      terrified: 0.56
+      terrified: 0.48
     }
   },
   // Eye symbols, one at a time. key3 spiral, key4 heart, key5 > <, key6 flat deadpan stare (menu label
