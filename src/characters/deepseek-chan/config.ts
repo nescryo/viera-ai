@@ -185,17 +185,20 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       MouthX: -0.3,
       MouthPressLipOpen: 0.45
     },
+    // Keep terrified brows visibly below the bangs with wide shock eyes and a tense closed frown.
     terrified: {
       ShockL: 1,
       ShockR: 1,
       BrowInnerUp: 1,
-      ParamBrowLY: 0.85,
-      ParamBrowRY: 0.85,
-      ParamBrowLAngle: 0.75,
-      ParamBrowRAngle: 0.75,
+      ParamBrowLY: -0.65,
+      ParamBrowRY: -0.65,
+      ParamBrowLY2: -0.65,
+      ParamBrowRY2: -0.65,
+      ParamBrowLAngle: -1,
+      ParamBrowRAngle: -1,
       ParamMouthForm: -1,
-      MouthPuckerWiden: 0.7,
-      NoseNeer: 0.25
+      MouthPuckerWiden: 0.55,
+      NoseNeer: 0.35
     },
     surprised: {
       ParamBrowLY: 1,
@@ -300,8 +303,7 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       excited: 0.58,
       worried: 0.24,
       angry: 0.2,
-      surprised: 0.38,
-      terrified: 0.48
+      surprised: 0.38
     }
   },
   // Eye symbols, one at a time. key3 spiral, key4 heart, key5 > <, key6 flat deadpan stare (menu label
