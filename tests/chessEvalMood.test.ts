@@ -8,7 +8,7 @@ describe('resolveChessMood', () => {
   it('maps game results to canonical emotions', () => {
     expect(
       resolveChessMood({ result: { outcome: 'deepseek-win', reason: 'checkmate' } })
-    ).toBe('happy');
+    ).toBe('excited');
     expect(
       resolveChessMood({ result: { outcome: 'deepseek-win', reason: 'resign' } })
     ).toBe('teasing');
@@ -20,7 +20,7 @@ describe('resolveChessMood', () => {
     ).toBe('relaxed');
   });
 
-  it('maps checks, blunders, and promotions to appropriate emotions', () => {
+  it('maps checks, blunders, captures, and promotions to appropriate emotions', () => {
     expect(
       resolveChessMood({
         event: { kind: 'check', phase: 'middlegame', mover: 'user', san: 'Qh5+' }
@@ -41,6 +41,21 @@ describe('resolveChessMood', () => {
         event: { kind: 'blunder', phase: 'middlegame', mover: 'user', evalDeltaCp: 400 }
       })
     ).toBe('teasing');
+    expect(
+      resolveChessMood({
+        event: { kind: 'promotion', phase: 'endgame', mover: 'user', san: 'e8=Q' }
+      })
+    ).toBe('surprised');
+    expect(
+      resolveChessMood({
+        event: { kind: 'promotion', phase: 'endgame', mover: 'deepseek', san: 'e1=Q' }
+      })
+    ).toBe('excited');
+    expect(
+      resolveChessMood({
+        event: { kind: 'capture', phase: 'middlegame', mover: 'user', san: 'Nxd5' }
+      })
+    ).toBe('annoyed');
   });
 
   it('maps centipawn evaluations on ordinary moves and always returns valid registry IDs', () => {
@@ -50,7 +65,7 @@ describe('resolveChessMood', () => {
       resolveChessMood({ evalCp: -200 }),
       resolveChessMood({ evalCp: -500 })
     ];
-    expect(samples).toEqual(['teasing', 'relaxed', 'pouting', 'terrified']);
+    expect(samples).toEqual(['teasing', 'relaxed', 'worried', 'terrified']);
     for (const id of samples) {
       expect(validEmotionIds.has(id)).toBe(true);
     }

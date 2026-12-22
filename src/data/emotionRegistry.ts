@@ -27,6 +27,12 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
     description: 'Calm, gentle, peaceful listening, casual friendly conversation',
     isDefault: true
   },
+  {
+    id: 'confused',
+    label: 'Confused',
+    category: 'neutral',
+    description: 'Puzzled, thinking, perplexed, tilting head in curiosity or mild bewilderment'
+  },
 
   // 2. POSITIVE
   {
@@ -34,6 +40,12 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
     label: 'Happy',
     category: 'positive',
     description: 'Joyful, cheerful, lively, laughing, genuine warmth and delight'
+  },
+  {
+    id: 'excited',
+    label: 'Excited',
+    category: 'positive',
+    description: 'Thrilled, ecstatic, enthusiastic, beaming or laughing aloud with high energy'
   },
   {
     id: 'teasing',
@@ -48,14 +60,14 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
     label: 'Blush',
     category: 'affection',
     description: 'Sweet embarrassment, shy, timid, flattered by compliments',
-    alias: 'relaxed+blush:mid'
+    alias: 'relaxed+blush'
   },
   {
     id: 'blush-hardly',
     label: 'Blush Hardly',
     category: 'affection',
     description: 'Deeply flustered, overwhelmed with romantic shyness, beet-red face',
-    alias: 'relaxed+blush:high'
+    alias: 'relaxed+blush'
   },
   {
     id: 'pouting',
@@ -72,16 +84,28 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
 
   // 4. TENSION & HIGH AROUSAL
   {
+    id: 'suspicious',
+    label: 'Suspicious',
+    category: 'tension',
+    description: 'Doubtful, skeptical, scrutinizing, narrowed side-eye at a questionable claim'
+  },
+  {
+    id: 'annoyed',
+    label: 'Annoyed',
+    category: 'tension',
+    description: 'Mildly irritated, exasperated, unamused, grumbling without full anger'
+  },
+  {
     id: 'terrified',
     label: 'Terrified',
     category: 'tension',
-    description: 'High anxiety, fear, horror, high-stakes danger, trembling panic'
+    description: 'High anxiety, fear, heavy shock, panic, or horror'
   },
   {
     id: 'surprised',
     label: 'Surprised',
     category: 'tension',
-    description: 'Shocked, astonished, wide eyes, gasping, unexpected realization'
+    description: 'Startled, astonished, wide-eyed surprise or unexpected realization'
   },
   {
     id: 'angry',
@@ -91,6 +115,12 @@ export const EMOTION_REGISTRY: EmotionCapability[] = [
   },
 
   // 5. SORROW
+  {
+    id: 'worried',
+    label: 'Worried',
+    category: 'sorrow',
+    description: 'Concerned, uneasy, anxious empathy, gently fretful without heavy grief'
+  },
   {
     id: 'sad',
     label: 'Sad',
@@ -143,37 +173,33 @@ export function generateExpressionPromptSection(currentMood: string): string {
     .filter(e => !e.alias)
     .map(e => `- ${e.id}: ${e.description}`)
     .join('\n');
-  const modifiers = MODIFIER_REGISTRY.map(m => `- ${m.id}: ${m.description}`).join('\n');
+  const overlays = ACTIVE_MODIFIER_REGISTRY.map(m => `- ${m.id}: ${m.description}`).join('\n');
   const eyes = EYE_REGISTRY.map(e => `- ${e.id}: ${e.description}`).join('\n');
-  const levels = Object.keys(LEVELS).join(', ');
 
   return `[VISUAL EMOTIONS & FACIAL EXPRESSIONS]:
 The user can see you directly, and your face and expressions reflect your feelings in real time. Current mood: "${currentMood}".
 
-Whenever your feelings change, begin your response with ONE tag. A tag is a base expression, an optional strength, and optional modifiers layered on top:
-[base]  [base:level]  [base:level+modifier:level+modifier]
-- Levels: ${levels}. A base without a level is at full strength.
-- Match strength to the feeling: use low or mid for subtle moments and keep full strength for intense ones.
-- Add a modifier whenever it fits the moment (for example blush when shy or flattered). Modifiers without a level default to mid.
+Whenever your feelings change, begin your response with ONE tag. A tag is a base expression with optional overlays layered on top:
+[base]  [base+overlay]  [base+overlay+overlay]
+- Layer an overlay whenever it fits the moment (for example +blush when shy or flattered, or +tears when close to crying).
 
 Base expressions:
 ${base}
 
-Modifiers:
-${modifiers}
+Overlays (optional, combine freely with +):
+${overlays}
 
-Eye symbols (optional, at most one per tag, no level). They replace the normal eyes, so use them rarely, only for exaggerated, cartoonish moments:
+Eye symbols (optional, at most one per tag). They replace the normal eyes, so use them rarely, only for exaggerated, cartoonish moments:
 ${eyes}
 
 Examples:
-[happy:low] a small, quiet smile
-[sad:mid+tears:mid] hurt and close to crying
-[relaxed+blush:mid] flattered and a little shy
-[surprised+cold-sweat:low] startled and slightly nervous
-[relaxed+eye-squint:mid] doubtful, side-eyeing a questionable claim
-[surprised+shock-eyes:high] stunned by news that is hard to believe
+[happy] genuine warm smile
+[sad+tears] hurt and close to crying
+[relaxed+blush] flattered and a little shy
+[surprised+cold-sweat] startled and nervous
+[angry+gloom] serious, simmering anger
 [relaxed+deadpan-eyes] deadpan reaction to a bad joke
-[happy+blush:mid+heart-eyes] smitten by a compliment
+[happy+blush+heart-eyes] smitten by a compliment
 
 These only illustrate the syntax. Pick tags from the actual moment, not from the examples.
 
@@ -185,9 +211,11 @@ export interface ModifierCapability {
   id: string;          // e.g. 'blush'
   label: string;       // Human-readable label for UI
   description: string; // Semantic guidance for the LLM
+  /** Kept parseable for legacy saved sessions, but hidden from the LLM prompt and UI. */
+  legacy?: boolean;
 }
 
-/** Modifiers that can be layered onto a base expression, e.g. `[sad:low+blush:mid]`. */
+/** Modifiers that can be layered onto a base expression, e.g. `[sad+tears]`. */
 export const MODIFIER_REGISTRY: ModifierCapability[] = [
   {
     id: 'blush',
@@ -202,7 +230,7 @@ export const MODIFIER_REGISTRY: ModifierCapability[] = [
   {
     id: 'tears',
     label: 'Tears',
-    description: 'Tears welling or falling: crying, touched, relieved'
+    description: 'Tears welling in the eyes: crying, touched, relieved'
   },
   {
     id: 'cold-sweat',
@@ -212,14 +240,19 @@ export const MODIFIER_REGISTRY: ModifierCapability[] = [
   {
     id: 'eye-squint',
     label: 'Eye Squint',
-    description: 'Eyes narrowed: suspicious, scrutinizing, annoyed. Pairs well with angry, teasing or relaxed'
+    description: 'Eyes narrowed: suspicious, scrutinizing, annoyed. Pairs well with angry, teasing or relaxed',
+    legacy: true
   },
   {
     id: 'shock-eyes',
     label: 'Shock Eyes',
-    description: 'Eyes shocked wide: startled, stunned, disbelief. Pairs well with surprised or terrified'
+    description: 'Eyes shocked wide: startled, stunned, disbelief. Pairs well with surprised or terrified',
+    legacy: true
   }
 ];
+
+/** Active overlay modifiers exposed to the LLM prompt and ExpressionMenu UI. */
+export const ACTIVE_MODIFIER_REGISTRY: ModifierCapability[] = MODIFIER_REGISTRY.filter(m => !m.legacy);
 
 export const MODIFIER_MAP = new Map<string, ModifierCapability>(
   MODIFIER_REGISTRY.map(m => [m.id, m])
@@ -256,16 +289,16 @@ export const EYE_REGISTRY: ModifierCapability[] = [
   { id: 'heart-eyes', label: 'Heart', description: 'Heart eyes: smitten, adoring, infatuated' },
   { id: 'squeeze-eyes', label: '> <', description: '> < eyes: squeezed shut from strain, pain, frustration or a cringing laugh' },
   // The rig symbol (key6) renders as a flat half-lidded stare, so it reads as deadpan, not as a smirk.
-  { id: 'deadpan-eyes', label: 'Smug', description: 'Flat, half-lidded stare: deadpan, unimpressed, speechless, "are you serious?". Not for teasing or gloating' }
+  { id: 'deadpan-eyes', label: 'Deadpan', description: 'Flat, half-lidded stare: deadpan, unimpressed, speechless, "are you serious?". Not for teasing or gloating' }
 ];
 
 export const EYE_MAP = new Map<string, ModifierCapability>(
   EYE_REGISTRY.map(e => [e.id, e])
 );
 
-/** Named strengths. Numbers between 0 and 1 are also accepted. */
+/** Named strengths kept for backward-compatible parsing of legacy persisted specs. */
 export const LEVELS: Readonly<Record<string, number>> = { low: 0.3, mid: 0.6, high: 1 };
-export const DEFAULT_MODIFIER_WEIGHT = LEVELS.mid;
+export const DEFAULT_MODIFIER_WEIGHT = LEVELS.high;
 
 /** A base expression with a strength, plus weighted modifiers. `base` is null when invalid. */
 export interface ExpressionSpec {
@@ -338,14 +371,14 @@ export function parseExpressionSpec(raw?: string | null): ExpressionSpec {
   return { base, baseWeight: round2(baseWeight), modifiers, ...(eye ? { eye } : {}) };
 }
 
-/** Canonical string form of a spec, e.g. `sad:0.3+blush:0.6`. Inverse of `parseExpressionSpec`. */
+/** Canonical string form of a spec, e.g. `happy+blush` or `sad:0.3+blush:0.6`. Inverse of `parseExpressionSpec`. */
 export function formatExpressionSpec(spec: ExpressionSpec): string {
   const head = spec.base === null
     ? ''
     : spec.baseWeight < 1 ? `${spec.base}:${round2(spec.baseWeight)}` : spec.base;
   const mods = Object.entries(spec.modifiers)
     .filter(([, w]) => w > 0)
-    .map(([id, w]) => `${id}:${round2(w)}`);
+    .map(([id, w]) => (w < 1 ? `${id}:${round2(w)}` : id));
   if (spec.eye && spec.eye.weight > 0) {
     mods.push(spec.eye.weight < 1 ? `${spec.eye.id}:${round2(spec.eye.weight)}` : spec.eye.id);
   }

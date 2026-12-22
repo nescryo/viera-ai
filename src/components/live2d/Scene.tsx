@@ -17,7 +17,7 @@ import { ChestJiggle, RIBBON_JIGGLE, SKIRT_JIGGLE } from '../../avatar/chestJigg
 import { ArmMotion } from '../../avatar/armMotion';
 import { HipMotion } from '../../avatar/hipMotion';
 import { SaccadeGenerator } from '../../avatar/saccade';
-import { ParamBlender, resolveEyelidScale, resolveExpressionTargets, smoothFactor } from '../../avatar/paramBlender';
+import { ParamBlender, resolveEyelidFactor, resolveExpressionTargets, resolveMouthOpenTarget, smoothFactor } from '../../avatar/paramBlender';
 import { createDeepSeekRig } from '../../avatar/rig/createDeepSeekRig';
 import { createParamAccessors } from '../../avatar/rig/math';
 import type { CoreModelLike, Live2DModelLike } from '../../avatar/rig/types';
@@ -161,10 +161,12 @@ export const Scene: React.FC<SceneProps> = React.memo(({
         };
         let elapsed = 0;
         let eyelidScale = 1;
+        let mouthOpenOffset = 0;
         const allModifiers = { ...config.modifiers, ...config.eyes };
         let lastSpec: ReturnType<typeof parseExpressionSpec> | null = null;
         let cachedTargets: Record<string, number> = {};
         let cachedEyelidTarget = 1;
+        let cachedMouthOpenTarget = 0;
 
         // Physics reads ParamBreath and PositionX/Y/Z, and runs before `beforeModelUpdate`.
         // Update them right after motion update so hair, skirt, ribbons, ears, and tail react naturally.
@@ -192,9 +194,11 @@ export const Scene: React.FC<SceneProps> = React.memo(({
 
           if (spec !== lastSpec) {
             lastSpec = spec;
+            const baseId = spec.base ?? DEFAULT_EMOTION_ID;
             const weights = spec.eye ? { ...spec.modifiers, [spec.eye.id]: spec.eye.weight } : spec.modifiers;
-            cachedTargets = resolveExpressionTargets(config.emotions, allModifiers, spec.base ?? DEFAULT_EMOTION_ID, weights, DEFAULT_EMOTION_ID, spec.baseWeight);
-            cachedEyelidTarget = config.eyelid ? resolveEyelidScale(weights, config.eyelid.closeBy) : 1;
+            cachedTargets = resolveExpressionTargets(config.emotions, allModifiers, baseId, weights, DEFAULT_EMOTION_ID, spec.baseWeight);
+            cachedEyelidTarget = config.eyelid ? resolveEyelidFactor(baseId, spec.baseWeight, weights, config.eyelid) : 1;
+            cachedMouthOpenTarget = resolveMouthOpenTarget(baseId, spec.baseWeight, weights, config.mouthOpen);
           }
           blender.step(cachedTargets, delta).forEach((value, id) => setParam(id, value));
 
@@ -214,7 +218,9 @@ export const Scene: React.FC<SceneProps> = React.memo(({
           });
           const visemes = source === 'audio' ? ttsService.getVisemeWeights() : SILENT_VISEMES;
           const frame = lipSync.step(source, visemes, delta, elapsed);
-          setParam(p.mouthOpen, frame.openness);
+          const mouthOpenGoal = source === 'none' ? cachedMouthOpenTarget : 0;
+          mouthOpenOffset += (mouthOpenGoal - mouthOpenOffset) * smoothFactor(7, delta);
+          setParam(p.mouthOpen, Math.max(frame.openness, mouthOpenOffset));
           if (p.visemes) {
             setParam(p.visemes.a, frame.a);
             setParam(p.visemes.i, frame.i);

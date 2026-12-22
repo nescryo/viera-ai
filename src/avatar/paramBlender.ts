@@ -1,4 +1,4 @@
-import type { EmotionParams } from '../characters/types';
+import type { CharacterModelConfig, EmotionParams } from '../characters/types';
 
 /**
  * Resolves the parameter targets for an emotion, falling back to the default
@@ -54,6 +54,56 @@ export function resolveEyelidScale(weights: Record<string, number>, closeBy: Rec
     closed += amount * (weights[id] ?? 0);
   }
   return Math.max(0, Math.min(1, 1 - closed));
+}
+
+/**
+ * Multiplier for the eyelid-open parameters supporting both base-emotion and modifier closure
+ * (`closeBy`/`baseCloseBy`) as well as wide-eyed opening (`openBy`/`baseOpenBy`). Applied as a
+ * multiplication after automatic blink so blinking still closes the eyes completely.
+ */
+export function resolveEyelidFactor(
+  baseId: string,
+  baseWeight: number,
+  weights: Record<string, number>,
+  eyelid: NonNullable<CharacterModelConfig['eyelid']>
+): number {
+  const baseClosed = Math.max(0, Math.min(1, (eyelid.baseCloseBy?.[baseId] ?? 0) * baseWeight));
+  let modClosed = 0;
+  for (const [id, amount] of Object.entries(eyelid.closeBy)) {
+    modClosed += amount * (weights[id] ?? 0);
+  }
+  const clampedModClosed = Math.max(0, Math.min(1, modClosed));
+  let opened = (eyelid.baseOpenBy?.[baseId] ?? 0) * baseWeight;
+  if (eyelid.openBy) {
+    for (const [id, amount] of Object.entries(eyelid.openBy)) {
+      opened += amount * (weights[id] ?? 0);
+    }
+  }
+  const hasOpen = Boolean(eyelid.openBy || eyelid.baseOpenBy);
+  const maxScale = eyelid.maxScale ?? (hasOpen ? 1.5 : 1);
+  // Multiply base and modifier closures so stacking two squints narrows further without snapping shut.
+  const closeScale = (1 - baseClosed) * (1 - clampedModClosed);
+  return Math.max(0, Math.min(maxScale, closeScale + opened));
+}
+
+/**
+ * Resolves the target idle mouth-open offset (`0..1`) for an expression spec.
+ * Used when speech lip-sync is inactive so expressions can hold a gasp or open smile.
+ */
+export function resolveMouthOpenTarget(
+  baseId: string,
+  baseWeight: number,
+  weights: Record<string, number>,
+  mouthOpen: CharacterModelConfig['mouthOpen']
+): number {
+  if (!mouthOpen) return 0;
+  let open = (mouthOpen.base?.[baseId] ?? 0) * baseWeight;
+  if (mouthOpen.modifiers) {
+    for (const [id, amount] of Object.entries(mouthOpen.modifiers)) {
+      open += amount * (weights[id] ?? 0);
+    }
+  }
+  return Math.max(0, Math.min(1, open));
 }
 
 /** Frame-rate independent exponential smoothing factor. */

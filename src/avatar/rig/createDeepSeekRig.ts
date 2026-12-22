@@ -366,8 +366,13 @@ export function createDeepSeekRig(
           if (state.spec.base === 'surprised' || state.spec.base === 'terrified') {
             earTouch.triggerTwitch('both', 0.7);
             hairPhysics.triggerImpulse(0, 0.4);
+          } else if (state.spec.base === 'excited') {
+            earTouch.triggerTwitch('both', 0.6);
+            hairPhysics.triggerImpulse(0, 0.25);
           } else if (state.spec.base === 'happy') {
             earTouch.triggerTwitch('right', 0.45);
+          } else if (state.spec.base === 'teasing') {
+            earTouch.triggerTwitch('left', 0.45);
           }
         }
         lastEmotionBase = state.spec.base;

@@ -343,11 +343,11 @@ export interface ReviewNarration {
 }
 
 const TEMPLATE_EMOTION: Record<MoveLabel, string> = {
-  best: 'surprised',
+  best: 'excited',
   good: 'happy',
-  inaccuracy: 'relaxed',
-  mistake: 'teasing',
-  blunder: 'teasing'
+  inaccuracy: 'confused',
+  mistake: 'worried',
+  blunder: 'surprised'
 };
 
 /** Fixed narration used only when no LLM is configured. */

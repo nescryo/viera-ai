@@ -224,6 +224,50 @@ describe('computeEmotionMoodOffsets', () => {
     const high = computeEmotionMoodOffsets('sad', 1, {});
     expect(Math.abs(low.earPerk)).toBeLessThan(Math.abs(high.earPerk));
   });
+
+  it('produces distinct clamped offsets for all Phase 2 emotions', () => {
+    const excited = computeEmotionMoodOffsets('excited', 1, {});
+    const happy = computeEmotionMoodOffsets('happy', 1, {});
+    const confused = computeEmotionMoodOffsets('confused', 1, {});
+    const suspicious = computeEmotionMoodOffsets('suspicious', 1, {});
+    const annoyed = computeEmotionMoodOffsets('annoyed', 1, {});
+    const worried = computeEmotionMoodOffsets('worried', 1, {});
+
+    expect(excited.earPerk).toBeGreaterThan(happy.earPerk);
+    expect(excited.swayScale).toBeGreaterThan(happy.swayScale);
+    expect(confused.headTilt).toBeGreaterThan(0);
+    expect(suspicious.earPerk).toBeLessThan(0);
+    expect(annoyed.shoulderY).toBeGreaterThan(0);
+    expect(worried.earPerk).toBeLessThan(0);
+    expect(worried.headPitch).toBeLessThan(0);
+    expect(worried.shoulderY).toBeGreaterThan(0);
+    expect(worried.headTilt).toBeLessThan(0);
+
+    for (const mood of [excited, confused, suspicious, annoyed, worried]) {
+      expect(mood.swayScale).toBeGreaterThanOrEqual(0.45);
+      expect(mood.swayScale).toBeLessThanOrEqual(1.35);
+      expect(mood.earPerk).toBeGreaterThanOrEqual(-0.75);
+      expect(mood.earPerk).toBeLessThanOrEqual(0.65);
+      expect(mood.shoulderY).toBeGreaterThanOrEqual(-8);
+      expect(mood.shoulderY).toBeLessThanOrEqual(14);
+      expect(mood.headTilt).toBeGreaterThanOrEqual(-6);
+      expect(mood.headTilt).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('produces playful perched-smirk offsets within bounds for teasing', () => {
+    const teasing = computeEmotionMoodOffsets('teasing', 1, {});
+    expect(teasing.swayScale).toBeGreaterThan(1);
+    expect(teasing.earPerk).toBeGreaterThan(0);
+    expect(teasing.earFlare).toBeGreaterThan(0);
+    expect(teasing.headTilt).toBeGreaterThan(0);
+    expect(teasing.headPitch).toBeLessThan(0);
+    expect(teasing.swayScale).toBeLessThanOrEqual(1.35);
+    expect(teasing.earPerk).toBeLessThanOrEqual(0.65);
+    expect(teasing.earFlare).toBeLessThanOrEqual(0.4);
+    expect(teasing.headTilt).toBeLessThanOrEqual(6);
+    expect(teasing.headPitch).toBeGreaterThanOrEqual(-7);
+  });
 });
 
 describe('canStartRigPointerDown', () => {

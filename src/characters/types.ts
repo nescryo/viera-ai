@@ -109,15 +109,33 @@ export interface CharacterModelConfig {
   /** Eye symbol ID -> parameter deltas at full weight. Resolved like modifiers, but exclusive. */
   eyes?: Record<string, EmotionParams>;
   /**
-   * Narrows the eyelids by scaling the eyelid-open parameters after the automatic blink wrote
-   * them. These must not be driven through `emotions` or `modifiers`: the blender relaxes unused
-   * parameters to 0, which would close the eyes for good.
+   * Scales the eyelid-open parameters after the automatic blink wrote them. These must not be
+   * driven through `emotions` or `modifiers`: the blender relaxes unused parameters to 0, which
+   * would close the eyes for good.
    */
   eyelid?: {
     /** Eyelid-open parameter IDs (the model's EyeBlink group). */
     paramIds: string[];
     /** Modifier ID -> fraction of closure at weight 1. */
     closeBy: Record<string, number>;
+    /** Modifier ID -> extra opening factor at weight 1 (e.g. 0.45 targets 1.45x open). */
+    openBy?: Record<string, number>;
+    /** Base emotion ID -> fraction of closure at baseWeight 1. */
+    baseCloseBy?: Record<string, number>;
+    /** Base emotion ID -> extra opening factor at baseWeight 1. */
+    baseOpenBy?: Record<string, number>;
+    /** Upper bound on the eyelid scale (defaults to 1, or 1.5 when openBy/baseOpenBy is used). */
+    maxScale?: number;
+  };
+  /**
+   * Target mouth-open offsets (`0..1`) applied when no speech lip-sync is active, so expressions
+   * like `surprised` or `terrified` can hold an open mouth without fighting `LipSyncSolver`.
+   */
+  mouthOpen?: {
+    /** Base emotion ID -> target openness at baseWeight 1. */
+    base?: Record<string, number>;
+    /** Modifier ID -> added openness at weight 1. */
+    modifiers?: Record<string, number>;
   };
   /**
    * Mask render textures needed by the model (default 1). Cubism fits 36 clipping masks

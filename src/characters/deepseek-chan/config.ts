@@ -85,35 +85,241 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
   },
   emotions: {
     relaxed: {},
-    happy: { EyeSmile: 1, ParamMouthForm: 1 },
-    teasing: { EyeSmile: 0.6, ParamMouthForm: 0.6, key7: 0.3 },
-    pouting: { key7: 0.3, ParamMouthForm: -0.5, CheeckPuff: 0.55, Mouthpucker: 0.35 },
-    jealous: { ParamMouthForm: -0.5, ParamBrowLY: -0.5, ParamBrowRY: -0.5 },
-    terrified: { key13: 1, BrowInnerUp: 1, ParamMouthForm: -0.6 },
-    surprised: { ParamBrowLY: 1, ParamBrowRY: 1 },
-    angry: { ParamBrowLY: -1, ParamBrowRY: -1, key1: 0.6, ParamMouthForm: -0.6 },
-    sad: { key2: 1, BrowInnerUp: 1, ParamMouthForm: -0.8 }
+    // Drive ParamBrowLY2/ParamBrowRY2 and Press directly so both asymmetrical brows stay visible below the bangs.
+    confused: {
+      ParamBrowLY: -0.35,
+      ParamBrowRY: -1,
+      ParamBrowLY2: -0.35,
+      ParamBrowRY2: -1,
+      Press: 0.5,
+      ParamBrowLAngle: 0.55,
+      ParamBrowRAngle: -0.5,
+      LEyeSquint: 0.15,
+      REyeSquint: 0.35,
+      ParamMouthForm: -0.35,
+      MouthX: -0.4,
+      Mouthpucker: 0.5,
+      MouthPuckerWiden: -0.25
+    },
+    happy: {
+      EyeSmile: 1,
+      ParamMouthForm: 1,
+      MouthSmile_L: 0.75,
+      MouthSmile_R: 0.75,
+      ParamBrowLY: 0.35,
+      ParamBrowRY: 0.35,
+      key7: 0.18
+    },
+    excited: {
+      EyeSmile: 1,
+      ParamMouthForm: 1,
+      MouthSmile_L: 1,
+      MouthSmile_R: 1,
+      ParamBrowLY: 0.85,
+      ParamBrowRY: 0.85,
+      ParamBrowLAngle: 0.35,
+      ParamBrowRAngle: 0.35,
+      key7: 0.28
+    },
+    teasing: {
+      EyeSmile: 0.85,
+      ParamMouthForm: 1,
+      MouthSmile_L: 1,
+      MouthSmile_R: 0.15,
+      MouthX: 0.5,
+      MouthPuckerWiden: 0.3,
+      LEyeSquint: 0.65,
+      REyeSquint: 0.5,
+      ParamBrowLY: -0.25,
+      ParamBrowRY: -0.65,
+      ParamBrowLAngle: 0.75,
+      ParamBrowRAngle: 0.9,
+      key7: 0.1
+    },
+    // Drive CheeckPuffR/CheeckPuffL directly because PhysicsSetting91 uses Mobility 0.01.
+    pouting: {
+      key7: 0.35,
+      ParamMouthForm: -0.75,
+      CheeckPuff: 1,
+      CheeckPuffR: 1,
+      CheeckPuffL: 1,
+      CheeckPuff2: 0.8,
+      Mouthpucker: 0.9,
+      MouthPuckerWiden: -0.35,
+      ParamBrowLY: -0.4,
+      ParamBrowRY: -0.4,
+      LEyeSquint: 0.35,
+      REyeSquint: 0.35
+    },
+    jealous: {
+      ParamMouthForm: -0.75,
+      MouthX: -0.55,
+      Mouthpucker: 0.45,
+      ParamBrowLY: -0.7,
+      ParamBrowRY: -0.7,
+      ParamBrowLAngle: -0.4,
+      ParamBrowRAngle: -0.4,
+      LEyeSquint: 0.7,
+      REyeSquint: 0.7,
+      key7: 0.25
+    },
+    // Narrow scrutinizing squint with clearly asymmetric brows and a tight side-shifted flat mouth.
+    suspicious: {
+      LEyeSquint: 1,
+      REyeSquint: 0.9,
+      ParamBrowLY: -1,
+      ParamBrowRY: -0.3,
+      ParamBrowLY3: 0.85,
+      ParamBrowLAngleSmoothing: -0.8,
+      ParamBrowLAngle: -0.8,
+      ParamBrowRAngle: -0.2,
+      ParamMouthForm: -0.65,
+      MouthX: 0.75,
+      MouthPuckerWiden: -0.25
+    },
+    // Milder irritation below angry: symmetrical furrowed brows, unamused eyes, and a closed grumbling frown.
+    annoyed: {
+      ParamBrowLY: -0.85,
+      ParamBrowRY: -0.85,
+      ParamBrowLY3: 0.7,
+      ParamBrowRY3: 0.7,
+      ParamBrowLAngleSmoothing: -0.7,
+      ParamBrowRAngleSmoothing: -0.7,
+      ParamBrowLAngle: -0.7,
+      ParamBrowRAngle: -0.7,
+      Emotion2: -0.55,
+      Emotion: -0.55,
+      LEyeSquint: 0.45,
+      REyeSquint: 0.45,
+      ParamMouthForm: -0.95,
+      MouthX: -0.45,
+      Mouthpucker: 0.25,
+      MouthPuckerWiden: 0.2,
+      NoseNeer: 0.3
+    },
+    // Keep terrified brows visibly below the bangs with wide shock eyes and a tense closed frown.
+    terrified: {
+      ShockL: 1,
+      ShockR: 1,
+      BrowInnerUp: 1,
+      ParamBrowLY: -0.65,
+      ParamBrowRY: -0.65,
+      ParamBrowLY2: -0.65,
+      ParamBrowRY2: -0.65,
+      ParamBrowLAngle: -1,
+      ParamBrowRAngle: -1,
+      ParamMouthForm: -1,
+      MouthPuckerWiden: 0.55,
+      NoseNeer: 0.35
+    },
+    surprised: {
+      ParamBrowLY: 1,
+      ParamBrowRY: 1,
+      MouthFunnel: 0.65
+    },
+    // Drive physics-coupled brow and Emotion outputs directly since expressions apply post-physics.
+    angry: {
+      ParamBrowLY: -1,
+      ParamBrowRY: -1,
+      ParamBrowLY3: 1,
+      ParamBrowRY3: 1,
+      ParamBrowLAngleSmoothing: -1,
+      ParamBrowRAngleSmoothing: -1,
+      ParamBrowLAngle: -1,
+      ParamBrowRAngle: -1,
+      Emotion2: -1,
+      Emotion: -1,
+      ParamMouthForm: -1,
+      MouthPuckerWiden: 0.35,
+      LEyeSquint: 0.8,
+      REyeSquint: 0.8,
+      NoseNeer: 0.8
+    },
+    worried: {
+      BrowInnerUp: 1,
+      ParamBrowLY: -0.75,
+      ParamBrowRY: -0.75,
+      ParamBrowLAngle: -0.95,
+      ParamBrowRAngle: -0.95,
+      LEyeSquint: 0.28,
+      REyeSquint: 0.28,
+      ParamMouthForm: -1,
+      Mouthpucker: 0.35,
+      MouthPuckerWiden: -0.25
+    },
+    // Keep sad brows visibly below the bangs with a clear downturned outer slant.
+    sad: {
+      BrowInnerUp: 1,
+      ParamBrowLY: -0.95,
+      ParamBrowRY: -0.95,
+      ParamBrowLY2: -0.85,
+      ParamBrowRY2: -0.85,
+      ParamBrowLAngle: -1,
+      ParamBrowRAngle: -1,
+      LEyeSquint: 0.1,
+      REyeSquint: 0.1,
+      ParamMouthForm: -0.95,
+      MouthPuckerWiden: -0.15
+    }
   },
-  // Deltas at weight 1. First pass, needs visual tuning. Rig parameters: key7 blush, key1 black
-  // face (gloom), key2 tears, key13 cold sweat. Their Exp3 files all set 1.0 with Add blend.
+  // Deltas at weight 1. Rig parameters: key7 blush, key1 black face (gloom), key2 tears, key13 cold
+  // sweat. Their Exp3 files all set 1.0 with Add blend.
   modifiers: {
     blush: { key7: 1 },
     gloom: { key1: 1 },
     tears: { key2: 1 },
-    'cold-sweat': { key13: 1 },
-    // Eye shape axes. Not in the EyeBlink group, so safe to add. Direction and range unchecked.
+    // key13 enables cold sweat while SweatBurst2/4/6 toggle the droplets normally animated by IDLE.motion3.json.
+    'cold-sweat': {
+      key13: 1,
+      SweatBurst1: 0.6,
+      SweatBurst2: 1,
+      SweatBurst3: 0.6,
+      SweatBurst4: 1,
+      SweatBurst5: 0.6,
+      SweatBurst6: 1,
+      Sweat1: 0.7,
+      Sweat2: 0.7
+    },
+    // Eye shape axes. Not in the EyeBlink group, so safe to add.
     'eye-squint': { LEyeSquint: 1, REyeSquint: 1 },
-    // ShockL/ShockR barely show at 1.0, so the brows lift too (same parameters as `surprised`).
+    // ShockL/ShockR shrink irises; lift brows and widen eyelids too so shock reads clearly.
     'shock-eyes': { ShockL: 1, ShockR: 1, ParamBrowLY: 0.5, ParamBrowRY: 0.5 }
   },
-  // The squint parameters only narrow the eyes a little at 1.0, so eye-squint also lowers the
-  // eyelids. First pass, needs visual tuning.
+  // Eyelid scale multiplied after automatic blink (ParamEyeLOpen/ROpen range is 0..1.5).
   eyelid: {
     paramIds: ['ParamEyeLOpen', 'ParamEyeROpen'],
-    closeBy: { 'eye-squint': 0.4 }
+    closeBy: { 'eye-squint': 0.4 },
+    openBy: { 'shock-eyes': 0.45 },
+    baseCloseBy: {
+      confused: 0.08,
+      teasing: 0.38,
+      pouting: 0.15,
+      jealous: 0.28,
+      suspicious: 0.45,
+      annoyed: 0.22,
+      angry: 0.32,
+      worried: 0.15,
+      sad: 0.2
+    },
+    baseOpenBy: {
+      excited: 0.12,
+      surprised: 0.45,
+      terrified: 0.5
+    },
+    maxScale: 1.5
+  },
+  // Idle mouth opening applied when speech lip-sync is silent.
+  mouthOpen: {
+    base: {
+      happy: 0.16,
+      excited: 0.58,
+      worried: 0.24,
+      angry: 0.2,
+      surprised: 0.38
+    }
   },
   // Eye symbols, one at a time. key3 spiral, key4 heart, key5 > <, key6 flat deadpan stare (menu label
-  // "Smug"). Their Exp3 files set 1.0 with Add blend and zero the other three; the blender
+  // "Deadpan"). Their Exp3 files set 1.0 with Add blend and zero the other three; the blender
   // relaxes the others to 0 here.
   eyes: {
     'spiral-eyes': { key3: 1 },

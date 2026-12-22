@@ -3,12 +3,14 @@ import { Smile } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import {
   EMOTION_REGISTRY,
-  MODIFIER_REGISTRY,
+  ACTIVE_MODIFIER_REGISTRY,
   EYE_REGISTRY,
   DEFAULT_EMOTION_ID,
   formatExpressionSpec,
   parseExpressionSpec
 } from '../../data/emotionRegistry';
+
+const BASE_EMOTIONS = EMOTION_REGISTRY.filter((emo) => !emo.alias);
 
 interface ExpressionMenuProps {
   currentEmotion: string;
@@ -31,23 +33,24 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
   const hasModifiers = Object.keys(spec.modifiers).length > 0;
 
   const selectBase = (id: string) => {
-    onSelectEmotion(formatExpressionSpec({ ...spec, base: id }));
+    onSelectEmotion(formatExpressionSpec({ ...spec, base: id, baseWeight: 1 }));
   };
 
   /** Picks an eye symbol, or clears it with `null`. Clicking the active symbol clears it. */
   const selectEye = (id: string | null) => {
-    onSelectEmotion(formatExpressionSpec({ ...spec, base: activeBase, eye: id ? { id, weight: 1 } : undefined }));
+    onSelectEmotion(formatExpressionSpec({
+      ...spec,
+      base: activeBase,
+      baseWeight: 1,
+      eye: id ? { id, weight: 1 } : undefined
+    }));
   };
 
-  const setBaseWeight = (weight: number) => {
-    onSelectEmotion(formatExpressionSpec({ ...spec, base: activeBase, baseWeight: weight }));
-  };
-
-  const setModifierWeight = (id: string, weight: number) => {
+  const toggleModifier = (id: string) => {
     const modifiers = { ...spec.modifiers };
-    if (weight > 0) modifiers[id] = weight;
-    else delete modifiers[id];
-    onSelectEmotion(formatExpressionSpec({ ...spec, base: activeBase, modifiers }));
+    if ((modifiers[id] ?? 0) > 0) delete modifiers[id];
+    else modifiers[id] = 1;
+    onSelectEmotion(formatExpressionSpec({ ...spec, base: activeBase, baseWeight: 1, modifiers }));
   };
 
   useEffect(() => {
@@ -93,69 +96,49 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
           <div className="expression-dropdown-header">Expression</div>
           <div className="expression-dropdown-divider" />
           <div className="testing-emotions-list">
-            {EMOTION_REGISTRY.map((emo) => (
-              <button
-                key={emo.id}
-                type="button"
-                className={`emotion-test-btn ${activeBase === emo.id ? 'active' : ''}`}
-                onClick={() => selectBase(emo.id)}
-                aria-pressed={activeBase === emo.id}
-                aria-label={`Test expression: ${emo.label}`}
-              >
-                {emo.label}
-              </button>
-            ))}
-          </div>
-          <div className="expression-dropdown-divider expression-dropdown-divider-section" />
-          <div className="modifier-slider-list">
-            <label className="modifier-slider">
-              <span className="modifier-slider-label">
-                Intensity
-                <span className="modifier-slider-value">{(spec.baseWeight ?? 1).toFixed(2)}</span>
-              </span>
-              <input
-                type="range"
-                min={0.05}
-                max={1}
-                step={0.05}
-                value={spec.baseWeight ?? 1}
-                onChange={(event) => setBaseWeight(Number(event.target.value))}
-                aria-label="Expression intensity"
-              />
-            </label>
-          </div>
-          <div className="expression-dropdown-divider expression-dropdown-divider-section" />
-          <div className="expression-dropdown-header">Modifiers</div>
-          <div className="modifier-slider-list">
-            {MODIFIER_REGISTRY.map((mod) => {
-              const weight = spec.modifiers[mod.id] ?? 0;
+            {BASE_EMOTIONS.map((emo) => {
+              const isActive = activeBase === emo.id;
               return (
-                <label key={mod.id} className="modifier-slider">
-                  <span className="modifier-slider-label">
-                    {mod.label}
-                    <span className="modifier-slider-value">{weight.toFixed(2)}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={weight}
-                    onChange={(event) => setModifierWeight(mod.id, Number(event.target.value))}
-                    aria-label={`${mod.label} strength`}
-                  />
-                </label>
+                <button
+                  key={emo.id}
+                  type="button"
+                  className={`emotion-test-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => selectBase(emo.id)}
+                  aria-pressed={isActive}
+                  aria-label={`Test expression: ${emo.label}`}
+                >
+                  {emo.label}
+                </button>
               );
             })}
-            <button
-              type="button"
-              className="emotion-test-btn"
-              disabled={!hasModifiers}
-              onClick={() => onSelectEmotion(formatExpressionSpec({ ...spec, modifiers: {} }))}
-            >
-              Reset modifiers
-            </button>
           </div>
+          <div className="expression-dropdown-divider expression-dropdown-divider-section" />
+          <div className="expression-dropdown-header">Overlays</div>
+          <div className="testing-emotions-list">
+            {ACTIVE_MODIFIER_REGISTRY.map((mod) => {
+              const isActive = (spec.modifiers[mod.id] ?? 0) > 0;
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  className={`emotion-test-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => toggleModifier(mod.id)}
+                  aria-pressed={isActive}
+                  aria-label={`Toggle overlay: ${mod.label}`}
+                >
+                  {mod.label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="emotion-test-btn emotion-reset-btn"
+            disabled={!hasModifiers}
+            onClick={() => onSelectEmotion(formatExpressionSpec({ ...spec, base: activeBase, baseWeight: 1, modifiers: {} }))}
+          >
+            Reset overlays
+          </button>
           <div className="expression-dropdown-divider expression-dropdown-divider-section" />
           <div className="expression-dropdown-header">Eyes</div>
           <div className="testing-emotions-list">
