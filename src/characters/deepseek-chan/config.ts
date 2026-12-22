@@ -202,14 +202,22 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       ParamBrowRY: 1,
       MouthFunnel: 0.65
     },
+    // Drive physics-coupled brow and Emotion outputs directly since expressions apply post-physics.
     angry: {
       ParamBrowLY: -1,
       ParamBrowRY: -1,
-      ParamBrowLAngle: -0.8,
-      ParamBrowRAngle: -0.8,
+      ParamBrowLY3: 1,
+      ParamBrowRY3: 1,
+      ParamBrowLAngleSmoothing: -1,
+      ParamBrowRAngleSmoothing: -1,
+      ParamBrowLAngle: -1,
+      ParamBrowRAngle: -1,
+      Emotion2: -1,
+      Emotion: -1,
       ParamMouthForm: -1,
-      LEyeSquint: 0.55,
-      REyeSquint: 0.55,
+      MouthPuckerWiden: 0.35,
+      LEyeSquint: 0.8,
+      REyeSquint: 0.8,
       NoseNeer: 0.8
     },
     worried: {
@@ -274,7 +282,7 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       jealous: 0.28,
       suspicious: 0.38,
       annoyed: 0.28,
-      angry: 0.2,
+      angry: 0.32,
       worried: 0.15,
       sad: 0.2
     },
