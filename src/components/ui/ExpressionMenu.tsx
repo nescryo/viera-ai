@@ -3,6 +3,7 @@ import { Smile } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import {
   EMOTION_REGISTRY,
+  EMOTION_MAP,
   MODIFIER_REGISTRY,
   EYE_REGISTRY,
   DEFAULT_EMOTION_ID,
@@ -29,8 +30,33 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
   const spec = parseExpressionSpec(currentEmotion);
   const activeBase = spec.base ?? DEFAULT_EMOTION_ID;
   const hasModifiers = Object.keys(spec.modifiers).length > 0;
+  const matchedAliasId = EMOTION_REGISTRY.find((emo) => {
+    if (!emo.alias) return false;
+    const expanded = parseExpressionSpec(emo.alias);
+    if (expanded.base !== activeBase || Math.abs(expanded.baseWeight - spec.baseWeight) > 0.01) {
+      return false;
+    }
+    return Object.entries(expanded.modifiers).every(
+      ([id, weight]) => Math.abs((spec.modifiers[id] ?? 0) - weight) <= 0.01
+    );
+  })?.id;
+
+  const isEmotionActive = (id: string, hasAlias: boolean): boolean => (
+    hasAlias ? id === matchedAliasId : activeBase === id && !matchedAliasId
+  );
 
   const selectBase = (id: string) => {
+    const capability = EMOTION_MAP.get(id);
+    if (capability?.alias) {
+      // Expand alias presets so their modifier weights override stale values from a prior click.
+      const expanded = parseExpressionSpec(capability.alias);
+      onSelectEmotion(formatExpressionSpec({
+        ...expanded,
+        modifiers: { ...spec.modifiers, ...expanded.modifiers },
+        eye: spec.eye
+      }));
+      return;
+    }
     onSelectEmotion(formatExpressionSpec({ ...spec, base: id }));
   };
 
@@ -93,18 +119,21 @@ export const ExpressionMenu: React.FC<ExpressionMenuProps> = ({
           <div className="expression-dropdown-header">Expression</div>
           <div className="expression-dropdown-divider" />
           <div className="testing-emotions-list">
-            {EMOTION_REGISTRY.map((emo) => (
-              <button
-                key={emo.id}
-                type="button"
-                className={`emotion-test-btn ${activeBase === emo.id ? 'active' : ''}`}
-                onClick={() => selectBase(emo.id)}
-                aria-pressed={activeBase === emo.id}
-                aria-label={`Test expression: ${emo.label}`}
-              >
-                {emo.label}
-              </button>
-            ))}
+            {EMOTION_REGISTRY.map((emo) => {
+              const isActive = isEmotionActive(emo.id, Boolean(emo.alias));
+              return (
+                <button
+                  key={emo.id}
+                  type="button"
+                  className={`emotion-test-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => selectBase(emo.id)}
+                  aria-pressed={isActive}
+                  aria-label={`Test expression: ${emo.label}`}
+                >
+                  {emo.label}
+                </button>
+              );
+            })}
           </div>
           <div className="expression-dropdown-divider expression-dropdown-divider-section" />
           <div className="modifier-slider-list">

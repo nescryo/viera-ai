@@ -85,35 +85,152 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
   },
   emotions: {
     relaxed: {},
-    happy: { EyeSmile: 1, ParamMouthForm: 1 },
-    teasing: { EyeSmile: 0.6, ParamMouthForm: 0.6, key7: 0.3 },
-    pouting: { key7: 0.3, ParamMouthForm: -0.5, CheeckPuff: 0.55, Mouthpucker: 0.35 },
-    jealous: { ParamMouthForm: -0.5, ParamBrowLY: -0.5, ParamBrowRY: -0.5 },
-    terrified: { key13: 1, BrowInnerUp: 1, ParamMouthForm: -0.6 },
-    surprised: { ParamBrowLY: 1, ParamBrowRY: 1 },
-    angry: { ParamBrowLY: -1, ParamBrowRY: -1, key1: 0.6, ParamMouthForm: -0.6 },
-    sad: { key2: 1, BrowInnerUp: 1, ParamMouthForm: -0.8 }
+    happy: {
+      EyeSmile: 1,
+      ParamMouthForm: 1,
+      MouthSmile_L: 0.75,
+      MouthSmile_R: 0.75,
+      ParamBrowLY: 0.35,
+      ParamBrowRY: 0.35,
+      key7: 0.18
+    },
+    teasing: {
+      EyeSmile: 0.65,
+      ParamMouthForm: 0.75,
+      MouthSmile_L: 1,
+      MouthSmile_R: 0.1,
+      MouthX: 0.45,
+      LEyeSquint: 0.85,
+      REyeSquint: 0.2,
+      ParamBrowLY: 0.45,
+      ParamBrowRY: -0.25,
+      ParamBrowLAngle: 0.3,
+      ParamBrowRAngle: -0.35,
+      key7: 0.15
+    },
+    // Drive CheeckPuffR/CheeckPuffL directly because PhysicsSetting91 uses Mobility 0.01.
+    pouting: {
+      key7: 0.35,
+      ParamMouthForm: -0.75,
+      CheeckPuff: 1,
+      CheeckPuffR: 1,
+      CheeckPuffL: 1,
+      CheeckPuff2: 0.8,
+      Mouthpucker: 0.9,
+      MouthPuckerWiden: -0.35,
+      ParamBrowLY: -0.4,
+      ParamBrowRY: -0.4,
+      LEyeSquint: 0.35,
+      REyeSquint: 0.35
+    },
+    jealous: {
+      ParamMouthForm: -0.75,
+      MouthX: -0.55,
+      Mouthpucker: 0.45,
+      ParamBrowLY: -0.7,
+      ParamBrowRY: -0.7,
+      ParamBrowLAngle: -0.4,
+      ParamBrowRAngle: -0.4,
+      LEyeSquint: 0.7,
+      REyeSquint: 0.7,
+      key1: 0.35,
+      key7: 0.25
+    },
+    terrified: {
+      key13: 1,
+      SweatBurst1: 0.6,
+      SweatBurst2: 1,
+      SweatBurst3: 0.6,
+      SweatBurst4: 1,
+      SweatBurst5: 0.6,
+      SweatBurst6: 1,
+      Sweat1: 0.7,
+      Sweat2: 0.7,
+      key1: 0.72,
+      ShockL: 1,
+      ShockR: 1,
+      BrowInnerUp: 1,
+      ParamBrowLY: 0.65,
+      ParamBrowRY: 0.65,
+      ParamMouthForm: -1,
+      MouthFunnel: 0.25
+    },
+    surprised: {
+      ParamBrowLY: 1,
+      ParamBrowRY: 1,
+      ShockL: 0.55,
+      ShockR: 0.55,
+      ParamMouthForm: -0.2,
+      MouthFunnel: 0.65
+    },
+    angry: {
+      ParamBrowLY: -1,
+      ParamBrowRY: -1,
+      key1: 0.5,
+      ParamMouthForm: -0.85,
+      LEyeSquint: 0.45,
+      REyeSquint: 0.45,
+      NoseNeer: 0.4
+    },
+    sad: {
+      key2: 0.6,
+      BrowInnerUp: 1,
+      ParamBrowLY: 0.15,
+      ParamBrowRY: 0.15,
+      ParamMouthForm: -0.85
+    }
   },
-  // Deltas at weight 1. First pass, needs visual tuning. Rig parameters: key7 blush, key1 black
-  // face (gloom), key2 tears, key13 cold sweat. Their Exp3 files all set 1.0 with Add blend.
+  // Deltas at weight 1. Rig parameters: key7 blush, key1 black face (gloom), key2 tears, key13 cold
+  // sweat. Their Exp3 files all set 1.0 with Add blend.
   modifiers: {
     blush: { key7: 1 },
     gloom: { key1: 1 },
     tears: { key2: 1 },
-    'cold-sweat': { key13: 1 },
-    // Eye shape axes. Not in the EyeBlink group, so safe to add. Direction and range unchecked.
+    // key13 enables cold sweat while SweatBurst2/4/6 toggle the droplets normally animated by IDLE.motion3.json.
+    'cold-sweat': {
+      key13: 1,
+      SweatBurst1: 0.6,
+      SweatBurst2: 1,
+      SweatBurst3: 0.6,
+      SweatBurst4: 1,
+      SweatBurst5: 0.6,
+      SweatBurst6: 1,
+      Sweat1: 0.7,
+      Sweat2: 0.7
+    },
+    // Eye shape axes. Not in the EyeBlink group, so safe to add.
     'eye-squint': { LEyeSquint: 1, REyeSquint: 1 },
-    // ShockL/ShockR barely show at 1.0, so the brows lift too (same parameters as `surprised`).
+    // ShockL/ShockR shrink irises; lift brows and widen eyelids too so shock reads clearly.
     'shock-eyes': { ShockL: 1, ShockR: 1, ParamBrowLY: 0.5, ParamBrowRY: 0.5 }
   },
-  // The squint parameters only narrow the eyes a little at 1.0, so eye-squint also lowers the
-  // eyelids. First pass, needs visual tuning.
+  // Eyelid scale multiplied after automatic blink (ParamEyeLOpen/ROpen range is 0..1.5).
   eyelid: {
     paramIds: ['ParamEyeLOpen', 'ParamEyeROpen'],
-    closeBy: { 'eye-squint': 0.4 }
+    closeBy: { 'eye-squint': 0.4 },
+    openBy: { 'shock-eyes': 0.45 },
+    baseCloseBy: {
+      teasing: 0.24,
+      pouting: 0.15,
+      jealous: 0.28,
+      angry: 0.14,
+      sad: 0.12
+    },
+    baseOpenBy: {
+      surprised: 0.45,
+      terrified: 0.45
+    },
+    maxScale: 1.5
+  },
+  // Idle mouth opening applied when speech lip-sync is silent.
+  mouthOpen: {
+    base: {
+      happy: 0.16,
+      surprised: 0.38,
+      terrified: 0.56
+    }
   },
   // Eye symbols, one at a time. key3 spiral, key4 heart, key5 > <, key6 flat deadpan stare (menu label
-  // "Smug"). Their Exp3 files set 1.0 with Add blend and zero the other three; the blender
+  // "Deadpan"). Their Exp3 files set 1.0 with Add blend and zero the other three; the blender
   // relaxes the others to 0 here.
   eyes: {
     'spiral-eyes': { key3: 1 },

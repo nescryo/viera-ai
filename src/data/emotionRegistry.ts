@@ -256,7 +256,7 @@ export const EYE_REGISTRY: ModifierCapability[] = [
   { id: 'heart-eyes', label: 'Heart', description: 'Heart eyes: smitten, adoring, infatuated' },
   { id: 'squeeze-eyes', label: '> <', description: '> < eyes: squeezed shut from strain, pain, frustration or a cringing laugh' },
   // The rig symbol (key6) renders as a flat half-lidded stare, so it reads as deadpan, not as a smirk.
-  { id: 'deadpan-eyes', label: 'Smug', description: 'Flat, half-lidded stare: deadpan, unimpressed, speechless, "are you serious?". Not for teasing or gloating' }
+  { id: 'deadpan-eyes', label: 'Deadpan', description: 'Flat, half-lidded stare: deadpan, unimpressed, speechless, "are you serious?". Not for teasing or gloating' }
 ];
 
 export const EYE_MAP = new Map<string, ModifierCapability>(
