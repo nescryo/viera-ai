@@ -1,15 +1,23 @@
 /* ==========================================================================
    SCENE BACKGROUND THEMES
    Applied via `data-bg-theme` on `.app-container`.
-   The default `minimal-dark` backdrop lives in App.css; every override below
-   targets only the backdrop, glow (::before), and ambient CSS particles
-   (::after) while keeping UI surfaces consistent.
+   The default `minimal-dark` backdrop and chat bubble tokens live in App.css;
+   every override below adapts the backdrop, glow (::before), ambient CSS
+   particles (::after), and chat bubble palette while keeping modals and
+   other UI surfaces consistent.
    ========================================================================== */
 
 /* Deep Sea: abyssal navy-to-teal gradient with soft ocean glow and rising bubbles */
 .app-container[data-bg-theme='deep-sea'] {
   background-color: var(--bg-tertiary);
   background-image: linear-gradient(180deg, #080c22 0%, #09132b 45%, #081f2d 80%, #09262f 100%);
+  --chat-bubble-ai-bg: rgba(7, 22, 38, 0.6);
+  --chat-bubble-ai-bg-solid: rgba(8, 24, 40, 0.84);
+  --chat-bubble-ai-border: rgba(125, 211, 252, 0.14);
+  --chat-bubble-user-bg: rgba(14, 116, 144, 0.6);
+  --chat-bubble-user-bg-solid: rgba(12, 102, 130, 0.84);
+  --chat-bubble-user-border: rgba(103, 232, 249, 0.26);
+  --chat-bubble-narrative: #98c6d6;
 }
 
 .app-container[data-bg-theme='deep-sea']::before {
@@ -39,6 +47,13 @@
 .app-container[data-bg-theme='cosmic-night'] {
   background-color: #070614;
   background-image: linear-gradient(180deg, #070616 0%, #110c2a 44%, #1a113b 78%, #101230 100%);
+  --chat-bubble-ai-bg: rgba(17, 13, 39, 0.62);
+  --chat-bubble-ai-bg-solid: rgba(18, 14, 42, 0.84);
+  --chat-bubble-ai-border: rgba(196, 181, 253, 0.15);
+  --chat-bubble-user-bg: rgba(124, 58, 237, 0.54);
+  --chat-bubble-user-bg-solid: rgba(109, 40, 217, 0.82);
+  --chat-bubble-user-border: rgba(196, 181, 253, 0.28);
+  --chat-bubble-narrative: #baaeda;
 }
 
 .app-container[data-bg-theme='cosmic-night']::before {
@@ -69,6 +84,13 @@
 .app-container[data-bg-theme='sunset-dusk'] {
   background-color: #160c1a;
   background-image: linear-gradient(180deg, #0d0b1e 0%, #1e132c 38%, #34192d 72%, #4a232b 100%);
+  --chat-bubble-ai-bg: rgba(34, 17, 29, 0.62);
+  --chat-bubble-ai-bg-solid: rgba(34, 17, 29, 0.84);
+  --chat-bubble-ai-border: rgba(253, 186, 116, 0.15);
+  --chat-bubble-user-bg: rgba(194, 78, 30, 0.6);
+  --chat-bubble-user-bg-solid: rgba(168, 62, 22, 0.84);
+  --chat-bubble-user-border: rgba(253, 186, 116, 0.28);
+  --chat-bubble-narrative: #d8b2a8;
 }
 
 .app-container[data-bg-theme='sunset-dusk']::before {
@@ -98,6 +120,13 @@
 .app-container[data-bg-theme='sakura-bloom'] {
   background-color: #160e1c;
   background-image: linear-gradient(180deg, #120c1c 0%, #21132b 44%, #311936 78%, #3d1e3b 100%);
+  --chat-bubble-ai-bg: rgba(33, 16, 36, 0.62);
+  --chat-bubble-ai-bg-solid: rgba(34, 17, 38, 0.84);
+  --chat-bubble-ai-border: rgba(249, 168, 212, 0.16);
+  --chat-bubble-user-bg: rgba(190, 52, 126, 0.56);
+  --chat-bubble-user-bg-solid: rgba(168, 44, 112, 0.82);
+  --chat-bubble-user-border: rgba(251, 207, 232, 0.28);
+  --chat-bubble-narrative: #d8b2ca;
 }
 
 .app-container[data-bg-theme='sakura-bloom']::before {
@@ -127,6 +156,13 @@
 .app-container[data-bg-theme='emerald-grove'] {
   background-color: #061312;
   background-image: linear-gradient(180deg, #061113 0%, #091d1c 44%, #0c2b26 78%, #103329 100%);
+  --chat-bubble-ai-bg: rgba(8, 27, 25, 0.62);
+  --chat-bubble-ai-bg-solid: rgba(8, 28, 26, 0.84);
+  --chat-bubble-ai-border: rgba(110, 231, 183, 0.14);
+  --chat-bubble-user-bg: rgba(5, 130, 96, 0.58);
+  --chat-bubble-user-bg-solid: rgba(6, 108, 80, 0.84);
+  --chat-bubble-user-border: rgba(110, 231, 183, 0.26);
+  --chat-bubble-narrative: #9eccbc;
 }
 
 .app-container[data-bg-theme='emerald-grove']::before {
