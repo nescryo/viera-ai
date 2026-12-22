@@ -371,6 +371,8 @@ export function createDeepSeekRig(
             hairPhysics.triggerImpulse(0, 0.25);
           } else if (state.spec.base === 'happy') {
             earTouch.triggerTwitch('right', 0.45);
+          } else if (state.spec.base === 'teasing') {
+            earTouch.triggerTwitch('left', 0.45);
           }
         }
         lastEmotionBase = state.spec.base;

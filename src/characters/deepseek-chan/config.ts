@@ -118,18 +118,19 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       key7: 0.28
     },
     teasing: {
-      EyeSmile: 0.65,
-      ParamMouthForm: 0.75,
+      EyeSmile: 0.85,
+      ParamMouthForm: 1,
       MouthSmile_L: 1,
-      MouthSmile_R: 0.1,
-      MouthX: 0.45,
-      LEyeSquint: 0.85,
-      REyeSquint: 0.2,
-      ParamBrowLY: 0.45,
-      ParamBrowRY: -0.25,
-      ParamBrowLAngle: 0.3,
-      ParamBrowRAngle: -0.35,
-      key7: 0.15
+      MouthSmile_R: 0.15,
+      MouthX: 0.5,
+      MouthPuckerWiden: 0.3,
+      LEyeSquint: 0.65,
+      REyeSquint: 0.5,
+      ParamBrowLY: -0.25,
+      ParamBrowRY: -0.65,
+      ParamBrowLAngle: 0.75,
+      ParamBrowRAngle: 0.9,
+      key7: 0.1
     },
     // Drive CheeckPuffR/CheeckPuffL directly because PhysicsSetting91 uses Mobility 0.01.
     pouting: {
@@ -254,7 +255,7 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
     openBy: { 'shock-eyes': 0.45 },
     baseCloseBy: {
       confused: 0.08,
-      teasing: 0.24,
+      teasing: 0.38,
       pouting: 0.15,
       jealous: 0.28,
       suspicious: 0.38,

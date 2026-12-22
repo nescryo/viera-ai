@@ -454,10 +454,11 @@ export function computeEmotionMoodOffsets(
       headTilt += 2.2 * w;
       break;
     case 'teasing':
-      swayScale = 1 + 0.1 * w;
-      earPerk += 0.18 * w;
-      headTilt += 4.2 * w;
-      headPitch += 1.2 * w;
+      swayScale = 1 + 0.12 * w;
+      earPerk += 0.26 * w;
+      earFlare += 0.12 * w;
+      headTilt += 4.8 * w;
+      headPitch -= 1.6 * w;
       break;
     case 'pouting':
       swayScale = 1 - 0.12 * w;

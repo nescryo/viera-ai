@@ -252,6 +252,20 @@ describe('computeEmotionMoodOffsets', () => {
       expect(mood.headTilt).toBeLessThanOrEqual(6);
     }
   });
+
+  it('produces playful perched-smirk offsets within bounds for teasing', () => {
+    const teasing = computeEmotionMoodOffsets('teasing', 1, {});
+    expect(teasing.swayScale).toBeGreaterThan(1);
+    expect(teasing.earPerk).toBeGreaterThan(0);
+    expect(teasing.earFlare).toBeGreaterThan(0);
+    expect(teasing.headTilt).toBeGreaterThan(0);
+    expect(teasing.headPitch).toBeLessThan(0);
+    expect(teasing.swayScale).toBeLessThanOrEqual(1.35);
+    expect(teasing.earPerk).toBeLessThanOrEqual(0.65);
+    expect(teasing.earFlare).toBeLessThanOrEqual(0.4);
+    expect(teasing.headTilt).toBeLessThanOrEqual(6);
+    expect(teasing.headPitch).toBeGreaterThanOrEqual(-7);
+  });
 });
 
 describe('canStartRigPointerDown', () => {
