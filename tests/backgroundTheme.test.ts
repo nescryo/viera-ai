@@ -23,8 +23,9 @@ beforeEach(() => {
 });
 
 describe('backgroundThemes catalog', () => {
-  it('defines unique presets starting with the default deep-sea theme', () => {
+  it('defines unique presets starting with the default minimal-dark theme', () => {
     expect(BACKGROUND_THEMES.length).toBeGreaterThanOrEqual(6);
+    expect(DEFAULT_BACKGROUND_THEME_ID).toBe('minimal-dark');
     expect(BACKGROUND_THEMES[0].id).toBe(DEFAULT_BACKGROUND_THEME_ID);
 
     const ids = BACKGROUND_THEMES.map((theme) => theme.id);
@@ -38,7 +39,7 @@ describe('backgroundThemes catalog', () => {
     }
   });
 
-  it('validates theme IDs and falls back to deep-sea for unknown values', () => {
+  it('validates theme IDs and falls back to minimal-dark for unknown values', () => {
     for (const theme of BACKGROUND_THEMES) {
       expect(isBackgroundThemeId(theme.id)).toBe(true);
       expect(getBackgroundThemeById(theme.id).id).toBe(theme.id);
@@ -53,7 +54,7 @@ describe('backgroundThemes catalog', () => {
 });
 
 describe('backgroundThemeService', () => {
-  it('defaults to deep-sea when nothing or an invalid value is stored', () => {
+  it('defaults to minimal-dark when nothing or an invalid value is stored', () => {
     expect(getSavedBackgroundTheme()).toBe(DEFAULT_BACKGROUND_THEME_ID);
 
     storage.set('viera_background_theme', 'not-a-real-theme');
@@ -61,16 +62,16 @@ describe('backgroundThemeService', () => {
   });
 
   it('persists non-default themes and removes storage when reset to default', () => {
-    expect(saveBackgroundTheme('cosmic-night')).toBe('cosmic-night');
-    expect(storage.get('viera_background_theme')).toBe('cosmic-night');
-    expect(getSavedBackgroundTheme()).toBe('cosmic-night');
+    expect(saveBackgroundTheme('deep-sea')).toBe('deep-sea');
+    expect(storage.get('viera_background_theme')).toBe('deep-sea');
+    expect(getSavedBackgroundTheme()).toBe('deep-sea');
 
     expect(saveBackgroundTheme('sakura-bloom')).toBe('sakura-bloom');
     expect(getSavedBackgroundTheme()).toBe('sakura-bloom');
 
-    expect(saveBackgroundTheme('deep-sea')).toBe('deep-sea');
+    expect(saveBackgroundTheme('minimal-dark')).toBe('minimal-dark');
     expect(storage.has('viera_background_theme')).toBe(false);
-    expect(getSavedBackgroundTheme()).toBe('deep-sea');
+    expect(getSavedBackgroundTheme()).toBe('minimal-dark');
   });
 
   it('normalizes invalid runtime theme values back to default', () => {

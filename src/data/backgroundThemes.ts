@@ -20,11 +20,21 @@ export interface BackgroundThemeDefinition {
   hasParticles: boolean;
 }
 
-/** Default background theme matching Viera's original deep-sea backdrop. */
-export const DEFAULT_BACKGROUND_THEME_ID: BackgroundThemeId = 'deep-sea';
+/** Default background theme: clean dark studio backdrop without ambient particles. */
+export const DEFAULT_BACKGROUND_THEME_ID: BackgroundThemeId = 'minimal-dark';
 
 /** Ordered list of selectable scene background themes shown in Settings -> Appearance. */
 export const BACKGROUND_THEMES: readonly BackgroundThemeDefinition[] = [
+  {
+    id: 'minimal-dark',
+    name: 'Minimal Dark',
+    description: 'Clean dark charcoal backdrop with subtle spotlight, no particles.',
+    previewGradient: 'linear-gradient(180deg, #0a0b10 0%, #11131b 52%, #161923 100%)',
+    previewGlow:
+      'radial-gradient(ellipse 56% 70% at 50% 44%, rgba(255, 255, 255, 0.14) 0%, rgba(148, 163, 184, 0.05) 50%, transparent 80%)',
+    previewParticleColor: 'transparent',
+    hasParticles: false,
+  },
   {
     id: 'deep-sea',
     name: 'Deep Sea',
@@ -75,16 +85,6 @@ export const BACKGROUND_THEMES: readonly BackgroundThemeDefinition[] = [
     previewParticleColor: 'rgba(187, 247, 208, 0.72)',
     hasParticles: true,
   },
-  {
-    id: 'minimal-dark',
-    name: 'Minimal Dark',
-    description: 'Clean dark charcoal backdrop with subtle spotlight, no particles.',
-    previewGradient: 'linear-gradient(180deg, #0a0b10 0%, #11131b 52%, #161923 100%)',
-    previewGlow:
-      'radial-gradient(ellipse 56% 70% at 50% 44%, rgba(255, 255, 255, 0.14) 0%, rgba(148, 163, 184, 0.05) 50%, transparent 80%)',
-    previewParticleColor: 'transparent',
-    hasParticles: false,
-  },
 ];
 
 const BACKGROUND_THEME_IDS = new Set<string>(BACKGROUND_THEMES.map((theme) => theme.id));
@@ -94,11 +94,14 @@ export function isBackgroundThemeId(value: string): value is BackgroundThemeId {
   return BACKGROUND_THEME_IDS.has(value);
 }
 
-/** Resolve a theme ID (or unknown/missing value) to its full definition, falling back to Deep Sea. */
+/** Resolve a theme ID (or unknown/missing value) to its full definition, falling back to the default theme. */
 export function getBackgroundThemeById(id: string | null | undefined): BackgroundThemeDefinition {
   if (id && isBackgroundThemeId(id)) {
     const found = BACKGROUND_THEMES.find((theme) => theme.id === id);
     if (found) return found;
   }
-  return BACKGROUND_THEMES[0];
+  return (
+    BACKGROUND_THEMES.find((theme) => theme.id === DEFAULT_BACKGROUND_THEME_ID) ??
+    BACKGROUND_THEMES[0]
+  );
 }

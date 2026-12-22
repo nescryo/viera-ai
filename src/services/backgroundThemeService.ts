@@ -6,7 +6,7 @@ import {
 
 const BACKGROUND_THEME_STORAGE_KEY = 'viera_background_theme';
 
-/** Read the locally saved background theme, falling back to the default Deep Sea theme. */
+/** Read the locally saved background theme, falling back to the default Minimal Dark theme. */
 export function getSavedBackgroundTheme(): BackgroundThemeId {
   try {
     const raw = localStorage.getItem(BACKGROUND_THEME_STORAGE_KEY);

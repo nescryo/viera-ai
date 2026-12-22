@@ -1,10 +1,39 @@
 /* ==========================================================================
    SCENE BACKGROUND THEMES
    Applied via `data-bg-theme` on `.app-container`.
-   The default `deep-sea` theme lives in App.css so baseline behavior stays
-   unchanged; every override below targets only the backdrop, glow (::before),
-   and ambient CSS particles (::after) while keeping UI surfaces consistent.
+   The default `minimal-dark` backdrop lives in App.css; every override below
+   targets only the backdrop, glow (::before), and ambient CSS particles
+   (::after) while keeping UI surfaces consistent.
    ========================================================================== */
+
+/* Deep Sea: abyssal navy-to-teal gradient with soft ocean glow and rising bubbles */
+.app-container[data-bg-theme='deep-sea'] {
+  background-color: var(--bg-tertiary);
+  background-image: linear-gradient(180deg, #080c22 0%, #09132b 45%, #081f2d 80%, #09262f 100%);
+}
+
+.app-container[data-bg-theme='deep-sea']::before {
+  background:
+    radial-gradient(ellipse 38% 55% at 50% 42%, rgba(70, 150, 255, 0.14) 0%, rgba(40, 110, 200, 0.06) 45%, transparent 75%),
+    radial-gradient(ellipse 60% 25% at 50% 100%, rgba(0, 200, 210, 0.08) 0%, transparent 80%);
+}
+
+.app-container[data-bg-theme='deep-sea']::after {
+  inset: -20% 0 0 0;
+  background-image:
+    radial-gradient(circle, rgba(170, 225, 255, 0.35) 0 2px, transparent 3px),
+    radial-gradient(circle, rgba(170, 225, 255, 0.25) 0 3px, transparent 4px),
+    radial-gradient(circle, rgba(170, 225, 255, 0.2) 0 1.5px, transparent 2.5px);
+  background-size: 260px 320px, 410px 470px, 170px 230px;
+  background-position: 20px 0, 140px 90px, 60px 40px;
+  opacity: 0.4;
+  animation: bubble-rise 40s linear infinite;
+}
+
+@keyframes bubble-rise {
+  from { background-position: 20px 0, 140px 90px, 60px 40px; }
+  to { background-position: 20px -320px, 140px -380px, 60px -190px; }
+}
 
 /* Cosmic Night: starlit indigo nebula + slow drifting starfield */
 .app-container[data-bg-theme='cosmic-night'] {
@@ -121,24 +150,6 @@
 @keyframes viera-firefly-drift {
   from { background-position: 30px 0, 150px 80px, 70px 40px; }
   to { background-position: -230px -300px, -210px -320px, -130px -200px; }
-}
-
-/* Minimal Dark: distraction-free charcoal studio backdrop without particles */
-.app-container[data-bg-theme='minimal-dark'] {
-  background-color: #0a0b0f;
-  background-image: linear-gradient(180deg, #0a0b10 0%, #11131b 52%, #161923 100%);
-}
-
-.app-container[data-bg-theme='minimal-dark']::before {
-  background:
-    radial-gradient(ellipse 44% 56% at 50% 42%, rgba(255, 255, 255, 0.07) 0%, rgba(148, 163, 184, 0.03) 48%, transparent 76%);
-}
-
-.app-container[data-bg-theme='minimal-dark']::after {
-  inset: 0;
-  background-image: none;
-  opacity: 0;
-  animation: none;
 }
 
 /* Preserve mobile GPU optimization and reduced-motion safety across all themes */
