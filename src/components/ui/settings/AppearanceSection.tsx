@@ -97,12 +97,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
                   className="appearance-swatch-glow"
                   style={{ background: theme.previewGlow }}
                 />
-                {theme.hasParticles && (
-                  <span
-                    className="appearance-swatch-particles"
-                    style={{ '--swatch-particle': theme.previewParticleColor } as React.CSSProperties}
-                  />
-                )}
                 {isSelected && (
                   <span className="appearance-swatch-check">
                     <Check size={13} strokeWidth={2.75} />

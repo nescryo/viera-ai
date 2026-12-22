@@ -100,21 +100,6 @@
   pointer-events: none;
 }
 
-.appearance-swatch-particles {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    radial-gradient(circle at 16% 28%, var(--swatch-particle) 0 1.4px, transparent 2.6px),
-    radial-gradient(circle at 34% 66%, var(--swatch-particle) 0 1.8px, transparent 3.2px),
-    radial-gradient(circle at 52% 22%, var(--swatch-particle) 0 1.1px, transparent 2.2px),
-    radial-gradient(circle at 67% 58%, var(--swatch-particle) 0 2px, transparent 3.4px),
-    radial-gradient(circle at 81% 34%, var(--swatch-particle) 0 1.3px, transparent 2.4px),
-    radial-gradient(circle at 24% 80%, var(--swatch-particle) 0 1px, transparent 2px);
-  background-repeat: no-repeat;
-  opacity: 0.72;
-}
-
 .appearance-swatch-check {
   position: absolute;
   top: 8px;
