@@ -224,11 +224,19 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       Mouthpucker: 0.35,
       MouthPuckerWiden: -0.25
     },
+    // Keep sad brows visibly below the bangs with a clear downturned outer slant.
     sad: {
       BrowInnerUp: 1,
-      ParamBrowLY: 0.15,
-      ParamBrowRY: 0.15,
-      ParamMouthForm: -0.85
+      ParamBrowLY: -0.95,
+      ParamBrowRY: -0.95,
+      ParamBrowLY2: -0.85,
+      ParamBrowRY2: -0.85,
+      ParamBrowLAngle: -1,
+      ParamBrowRAngle: -1,
+      LEyeSquint: 0.1,
+      REyeSquint: 0.1,
+      ParamMouthForm: -0.95,
+      MouthPuckerWiden: -0.15
     }
   },
   // Deltas at weight 1. Rig parameters: key7 blush, key1 black face (gloom), key2 tears, key13 cold
@@ -268,7 +276,7 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       annoyed: 0.28,
       angry: 0.2,
       worried: 0.15,
-      sad: 0.12
+      sad: 0.2
     },
     baseOpenBy: {
       excited: 0.12,
