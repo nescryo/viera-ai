@@ -163,27 +163,39 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       REyeSquint: 0.7,
       key7: 0.25
     },
+    // Narrow scrutinizing squint with clearly asymmetric brows and a tight side-shifted flat mouth.
     suspicious: {
-      LEyeSquint: 0.95,
-      REyeSquint: 0.95,
-      ParamBrowLY: -0.6,
-      ParamBrowRY: -0.45,
-      ParamBrowLAngle: -0.45,
-      ParamBrowRAngle: -0.35,
-      ParamMouthForm: -0.3,
-      MouthX: 0.35,
-      MouthPressLipOpen: 0.35
+      LEyeSquint: 1,
+      REyeSquint: 0.9,
+      ParamBrowLY: -1,
+      ParamBrowRY: -0.3,
+      ParamBrowLY3: 0.85,
+      ParamBrowLAngleSmoothing: -0.8,
+      ParamBrowLAngle: -0.8,
+      ParamBrowRAngle: -0.2,
+      ParamMouthForm: -0.65,
+      MouthX: 0.75,
+      MouthPuckerWiden: -0.25
     },
+    // Milder irritation below angry: symmetrical furrowed brows, unamused eyes, and a closed grumbling frown.
     annoyed: {
-      ParamBrowLY: -0.55,
-      ParamBrowRY: -0.55,
-      ParamBrowLAngle: -0.3,
-      ParamBrowRAngle: -0.3,
-      LEyeSquint: 0.6,
-      REyeSquint: 0.6,
-      ParamMouthForm: -0.5,
-      MouthX: -0.3,
-      MouthPressLipOpen: 0.45
+      ParamBrowLY: -0.85,
+      ParamBrowRY: -0.85,
+      ParamBrowLY3: 0.7,
+      ParamBrowRY3: 0.7,
+      ParamBrowLAngleSmoothing: -0.7,
+      ParamBrowRAngleSmoothing: -0.7,
+      ParamBrowLAngle: -0.7,
+      ParamBrowRAngle: -0.7,
+      Emotion2: -0.55,
+      Emotion: -0.55,
+      LEyeSquint: 0.45,
+      REyeSquint: 0.45,
+      ParamMouthForm: -0.95,
+      MouthX: -0.45,
+      Mouthpucker: 0.25,
+      MouthPuckerWiden: 0.2,
+      NoseNeer: 0.3
     },
     // Keep terrified brows visibly below the bangs with wide shock eyes and a tense closed frown.
     terrified: {
@@ -283,8 +295,8 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       teasing: 0.38,
       pouting: 0.15,
       jealous: 0.28,
-      suspicious: 0.38,
-      annoyed: 0.28,
+      suspicious: 0.45,
+      annoyed: 0.22,
       angry: 0.32,
       worried: 0.15,
       sad: 0.2
