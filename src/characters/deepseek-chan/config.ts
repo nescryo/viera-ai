@@ -209,14 +209,16 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       NoseNeer: 0.8
     },
     worried: {
-      BrowInnerUp: 0.9,
-      ParamBrowLY: 0.4,
-      ParamBrowRY: 0.4,
-      ParamBrowLAngle: 0.4,
-      ParamBrowRAngle: 0.4,
-      ParamMouthForm: -0.8,
-      Mouthpucker: 0.15,
-      MouthPressLipOpen: 0.15
+      BrowInnerUp: 1,
+      ParamBrowLY: -0.75,
+      ParamBrowRY: -0.75,
+      ParamBrowLAngle: -0.95,
+      ParamBrowRAngle: -0.95,
+      LEyeSquint: 0.28,
+      REyeSquint: 0.28,
+      ParamMouthForm: -1,
+      Mouthpucker: 0.35,
+      MouthPuckerWiden: -0.25
     },
     sad: {
       BrowInnerUp: 1,
@@ -261,6 +263,7 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       suspicious: 0.38,
       annoyed: 0.28,
       angry: 0.2,
+      worried: 0.15,
       sad: 0.12
     },
     baseOpenBy: {
@@ -275,7 +278,7 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
     base: {
       happy: 0.16,
       excited: 0.58,
-      worried: 0.16,
+      worried: 0.24,
       angry: 0.2,
       surprised: 0.38,
       terrified: 0.48

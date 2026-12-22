@@ -240,6 +240,8 @@ describe('computeEmotionMoodOffsets', () => {
     expect(annoyed.shoulderY).toBeGreaterThan(0);
     expect(worried.earPerk).toBeLessThan(0);
     expect(worried.headPitch).toBeLessThan(0);
+    expect(worried.shoulderY).toBeGreaterThan(0);
+    expect(worried.headTilt).toBeLessThan(0);
 
     for (const mood of [excited, confused, suspicious, annoyed, worried]) {
       expect(mood.swayScale).toBeGreaterThanOrEqual(0.45);

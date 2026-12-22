@@ -443,7 +443,8 @@ export function computeEmotionMoodOffsets(
       earFlare -= 0.16 * w;
       postureY -= 1.5 * w;
       headPitch -= 2.4 * w;
-      shoulderY += 2.0 * w;
+      headTilt -= 2.8 * w;
+      shoulderY += 3.5 * w;
       break;
     case 'happy':
       swayScale = 1 + 0.18 * w;
