@@ -208,15 +208,12 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       REyeSquint: 0.55,
       NoseNeer: 0.8
     },
-    // Drive ParamBrowLY2/ParamBrowRY2 and Press directly because PhysicsSetting36/37/46 use transient X input / Mobility 0.01.
     worried: {
-      ParamBrowLY: -1,
-      ParamBrowRY: -1,
-      ParamBrowLY2: -1,
-      ParamBrowRY2: -1,
-      Press: 1,
-      ParamBrowLAngle: -1,
-      ParamBrowRAngle: -1,
+      BrowInnerUp: 1,
+      ParamBrowLY: -0.75,
+      ParamBrowRY: -0.75,
+      ParamBrowLAngle: -0.95,
+      ParamBrowRAngle: -0.95,
       LEyeSquint: 0.28,
       REyeSquint: 0.28,
       ParamMouthForm: -1,
