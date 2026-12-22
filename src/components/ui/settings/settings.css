@@ -50,17 +50,25 @@
   background: rgba(255, 255, 255, 0.25);
 }
 
-/* Tabs (Chat / Voice) */
+/* Tabs (Chat / Voice / Character / Appearance) */
 .settings-tabs {
   display: flex;
   gap: 4px;
   padding: 0 24px;
   border-bottom: 1px solid var(--line-soft);
   flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .settings-tab {
   position: relative;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 12px 14px;
   border: none;
   background: transparent;

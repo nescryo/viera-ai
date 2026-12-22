@@ -20,6 +20,8 @@ import {
 } from './services/contextBudget';
 import { getProviderById, AI_PROVIDERS } from './data/aiProviders';
 import { getSavedView, saveView } from './services/viewStateService';
+import { getSavedBackgroundTheme, saveBackgroundTheme } from './services/backgroundThemeService';
+import type { BackgroundThemeId } from './data/backgroundThemes';
 import { subscribeToAuth, saveCurrentUser, logoutUser, getGuestSession, startGuestSession, GUEST_USER_ID } from './services/authService';
 import { getCustomCharacterName, saveCustomCharacterName } from './services/characterNameService';
 import { isCloudSyncAvailable } from './services/chatSyncService';
@@ -66,6 +68,7 @@ import { ChessPanel } from './components/ui/ChessPanel';
 import { Scene } from './components/live2d/Scene';
 
 import './App.css';
+import './styles/backgroundThemes.css';
 
 type ActiveModal = 'settings' | 'history' | 'profile' | 'minigames' | null;
 
@@ -104,10 +107,15 @@ export function App() {
   // 3. Consolidated Modal State (Replaces scattered boolean flags)
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('chat');
+  const [backgroundTheme, setBackgroundTheme] = useState<BackgroundThemeId>(() => getSavedBackgroundTheme());
 
   const openSettings = useCallback((tab: SettingsTab = 'chat') => {
     setSettingsInitialTab(tab);
     setActiveModal('settings');
+  }, []);
+
+  const handleSelectBackgroundTheme = useCallback((themeId: BackgroundThemeId) => {
+    setBackgroundTheme(saveBackgroundTheme(themeId));
   }, []);
 
   // 4. API Gateway Configuration (loaded from localStorage, edited via Settings)
@@ -831,7 +839,10 @@ export function App() {
   const shownEmotion = isChessOpen && chessEmotion ? chessEmotion : currentEmotion;
 
   return (
-    <div className={`app-container${isChessOpen ? ' chess-active' : ''}`}>
+    <div
+      className={`app-container${isChessOpen ? ' chess-active' : ''}`}
+      data-bg-theme={backgroundTheme}
+    >
       <Scene
         currentPersona={currentPersona}
         currentEmotion={shownEmotion}
@@ -912,6 +923,10 @@ export function App() {
               onDeleteMemory: deleteMemory,
               onClearAllMemories: clearCharacterMemories,
               onSaveCharacterProfile: handleUpdateCharacterProfile,
+            }}
+            appearance={{
+              backgroundTheme,
+              onSelectBackgroundTheme: handleSelectBackgroundTheme,
             }}
           />
         )}
