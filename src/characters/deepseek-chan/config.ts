@@ -133,20 +133,9 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
       ParamBrowRAngle: -0.4,
       LEyeSquint: 0.7,
       REyeSquint: 0.7,
-      key1: 0.35,
       key7: 0.25
     },
     terrified: {
-      key13: 1,
-      SweatBurst1: 0.6,
-      SweatBurst2: 1,
-      SweatBurst3: 0.6,
-      SweatBurst4: 1,
-      SweatBurst5: 0.6,
-      SweatBurst6: 1,
-      Sweat1: 0.7,
-      Sweat2: 0.7,
-      key1: 0.72,
       ShockL: 1,
       ShockR: 1,
       BrowInnerUp: 1,
@@ -166,14 +155,12 @@ export const DEEPSEEK_CHAN_MODEL_CONFIG: CharacterModelConfig = {
     angry: {
       ParamBrowLY: -1,
       ParamBrowRY: -1,
-      key1: 0.5,
       ParamMouthForm: -0.85,
       LEyeSquint: 0.45,
       REyeSquint: 0.45,
       NoseNeer: 0.4
     },
     sad: {
-      key2: 0.6,
       BrowInnerUp: 1,
       ParamBrowLY: 0.15,
       ParamBrowRY: 0.15,

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { extractAndValidateExpression } from '../src/services/expressionValidator';
 import { extractAndValidateDialogue } from '../src/services/dubbingValidator';
+import { generateExpressionPromptSection } from '../src/data/emotionRegistry';
 
 describe('Expression Validator Suite', () => {
   describe('User Regression: Inline XML Emotion Tags (<pouting>)', () => {
@@ -42,7 +43,7 @@ describe('Expression Validator Suite', () => {
       const input = '[emotion: blush] T-thank you for the compliment.';
       const result = extractAndValidateExpression(input);
 
-      expect(result.emotion).toBe('relaxed+blush:0.6');
+      expect(result.emotion).toBe('relaxed+blush');
       expect(result.cleanText).toBe('T-thank you for the compliment.');
       expect(result.hasTag).toBe(true);
     });
@@ -50,11 +51,11 @@ describe('Expression Validator Suite', () => {
     it('parses hyphenated emotion [blush-hardly] and underscored [blush_hardly]', () => {
       const input1 = '[blush-hardly] Wah! That was too sudden!';
       const result1 = extractAndValidateExpression(input1);
-      expect(result1.emotion).toBe('relaxed+blush:1');
+      expect(result1.emotion).toBe('relaxed+blush');
 
       const input2 = '[blush_hardly] Wah! That was too sudden!';
       const result2 = extractAndValidateExpression(input2);
-      expect(result2.emotion).toBe('relaxed+blush:1');
+      expect(result2.emotion).toBe('relaxed+blush');
     });
 
     it('parses front XML tag <relaxed>', () => {
@@ -85,7 +86,7 @@ describe('Expression Validator Suite', () => {
 
     it('parses a level on the base expression', () => {
       expect(extractAndValidateExpression('[happy:low] Hi!').emotion).toBe('happy:0.3');
-      expect(extractAndValidateExpression('[sad:0.5+blush:high] Hi!').emotion).toBe('sad:0.5+blush:1');
+      expect(extractAndValidateExpression('[sad:0.5+blush:high] Hi!').emotion).toBe('sad:0.5+blush');
     });
 
     it('scales a macro alias by its level and lets explicit modifiers override', () => {
@@ -94,8 +95,8 @@ describe('Expression Validator Suite', () => {
     });
 
     it('parses the rig-backed modifiers', () => {
-      expect(extractAndValidateExpression('[surprised+cold-sweat:high] Hi!').emotion).toBe('surprised+cold-sweat:1');
-      expect(extractAndValidateExpression('[sad+tears+gloom:low] Hi!').emotion).toBe('sad+tears:0.6+gloom:0.3');
+      expect(extractAndValidateExpression('[surprised+cold-sweat:high] Hi!').emotion).toBe('surprised+cold-sweat');
+      expect(extractAndValidateExpression('[sad+tears+gloom:low] Hi!').emotion).toBe('sad+tears+gloom:0.3');
     });
 
     it('parses an eye symbol as an exclusive slot where the last one wins', () => {
@@ -110,13 +111,13 @@ describe('Expression Validator Suite', () => {
     });
 
     it('parses the eye shape modifiers alongside an eye symbol', () => {
-      expect(extractAndValidateExpression('[angry+eye-squint:high] Hi!').emotion).toBe('angry+eye-squint:1');
+      expect(extractAndValidateExpression('[angry+eye-squint:high] Hi!').emotion).toBe('angry+eye-squint');
       expect(extractAndValidateExpression('[surprised+shock-eyes:low+heart-eyes] Hi!').emotion).toBe('surprised+shock-eyes:0.3+heart-eyes');
     });
 
     it('maps near-miss spellings of the eye modifiers to the canonical ID', () => {
-      expect(extractAndValidateExpression('[angry+squint:high] Hi!').emotion).toBe('angry+eye-squint:1');
-      expect(extractAndValidateExpression('[surprised+shocked-eyes] Hi!').emotion).toBe('surprised+shock-eyes:0.6');
+      expect(extractAndValidateExpression('[angry+squint:high] Hi!').emotion).toBe('angry+eye-squint');
+      expect(extractAndValidateExpression('[surprised+shocked-eyes] Hi!').emotion).toBe('surprised+shock-eyes');
       expect(extractAndValidateExpression('[happy+wide_eyes:low] Hi!').emotion).toBe('happy+shock-eyes:0.3');
     });
 
@@ -124,13 +125,13 @@ describe('Expression Validator Suite', () => {
       expect(extractAndValidateExpression('[happy+constructor] Hi!').emotion).toBe('happy');
     });
 
-    it('uses the default weight when no level is given', () => {
-      expect(extractAndValidateExpression('[happy+blush] Hi!').emotion).toBe('happy+blush:0.6');
+    it('uses full strength (weight 1) when no level is given', () => {
+      expect(extractAndValidateExpression('[happy+blush] Hi!').emotion).toBe('happy+blush');
     });
 
     it('accepts numeric levels and clamps them to 1', () => {
       expect(extractAndValidateExpression('[happy+blush:0.4] Hi!').emotion).toBe('happy+blush:0.4');
-      expect(extractAndValidateExpression('[happy+blush:7] Hi!').emotion).toBe('happy+blush:1');
+      expect(extractAndValidateExpression('[happy+blush:7] Hi!').emotion).toBe('happy+blush');
     });
 
     it('drops unknown modifiers but keeps the base emotion', () => {
@@ -196,6 +197,38 @@ describe('Expression Validator Suite', () => {
       expect(result.isStreamingTag).toBe(true);
       expect(result.cleanText).toBe('Wait a second...');
       expect(result.cleanText).not.toContain('<pout');
+    });
+  });
+
+  describe('generateExpressionPromptSection', () => {
+    it('includes currentMood, 9 base emotions, 4 binary overlays, and 4 eye symbols', () => {
+      const prompt = generateExpressionPromptSection('teasing');
+
+      expect(prompt).toContain('Current mood: "teasing"');
+      for (const id of ['relaxed', 'happy', 'teasing', 'pouting', 'jealous', 'terrified', 'surprised', 'angry', 'sad']) {
+        expect(prompt).toContain(`- ${id}:`);
+      }
+      for (const id of ['blush', 'gloom', 'tears', 'cold-sweat']) {
+        expect(prompt).toContain(`- ${id}:`);
+      }
+      for (const id of ['spiral-eyes', 'heart-eyes', 'squeeze-eyes', 'deadpan-eyes']) {
+        expect(prompt).toContain(`- ${id}:`);
+      }
+    });
+
+    it('omits legacy modifiers, macro aliases, and intensity examples', () => {
+      const prompt = generateExpressionPromptSection('relaxed');
+
+      expect(prompt).not.toContain('blush-hardly');
+      expect(prompt).not.toContain('eye-squint');
+      expect(prompt).not.toContain('shock-eyes');
+      expect(prompt).not.toContain('[happy:low]');
+      expect(prompt).not.toContain('[sad:mid');
+      expect(prompt).not.toContain('[relaxed+blush:mid]');
+      expect(prompt).not.toContain('base:level');
+      expect(prompt).not.toContain(':low');
+      expect(prompt).not.toContain(':mid');
+      expect(prompt).not.toContain(':high');
     });
   });
 });

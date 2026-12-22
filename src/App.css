@@ -210,29 +210,12 @@
 }
 
 
-.modifier-slider-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 4px;
-}
-
-.modifier-slider {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: #e2e8f0;
-  font-size: 0.82rem;
-}
-
-.modifier-slider-label {
-  display: flex;
-  justify-content: space-between;
-}
-
-.modifier-slider-value {
-  color: #94a3b8;
-  font-variant-numeric: tabular-nums;
+.emotion-reset-btn {
+  width: 100%;
+  margin-top: 4px;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 8px;
 }
 
 .emotion-test-btn:disabled {

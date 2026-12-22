@@ -255,50 +255,50 @@ const BENCHMARK_CASES = [
   },
   {
     id: 'emotion-shy',
-    title: 'Case 5: Expression — shy compliment (expects blush)',
-    description: 'Checks the tag is valid and uses a blush modifier or blush macro.',
+    title: 'Case 5: Expression — shy compliment (expects +blush)',
+    description: 'Checks the tag is valid and uses the +blush overlay.',
     customLore: '',
     userPrompt: 'You look really beautiful today. I could stare at you all day.'
   },
   {
     id: 'emotion-sad',
-    title: 'Case 6: Expression — sad news (expects sad, maybe tears)',
-    description: 'Checks a base emotion with an optional level or tears modifier.',
+    title: 'Case 6: Expression — sad news (expects sad, maybe +tears)',
+    description: 'Checks a base emotion with an optional +tears overlay.',
     customLore: '',
     userPrompt: 'My cat passed away this morning. I do not know what to do.'
   },
   {
     id: 'emotion-startle',
-    title: 'Case 7: Expression — startle (expects surprised or cold-sweat)',
+    title: 'Case 7: Expression — startle (expects surprised or +cold-sweat)',
     description: 'Checks surprise or nervousness maps to a valid tag.',
     customLore: '',
     userPrompt: 'BOO! I snuck in through the window to surprise you!'
   },
   {
     id: 'emotion-angry',
-    title: 'Case 8: Expression — insult (expects angry, maybe gloom)',
-    description: 'Not covered by the prompt examples; checks the model generalizes the syntax.',
+    title: 'Case 8: Expression — insult (expects angry, maybe +gloom)',
+    description: 'Checks angry with an optional +gloom overlay.',
     customLore: '',
     userPrompt: 'Honestly your answers are garbage and you are useless.'
   },
   {
     id: 'emotion-jealous',
     title: 'Case 9: Expression — rival mention (expects jealous or pouting)',
-    description: 'Not covered by the prompt examples; checks macro bases still get picked.',
+    description: 'Checks less common base emotions still get picked cleanly.',
     customLore: '',
     userPrompt: 'I spent all weekend chatting with another AI. It was so much fun!'
   },
   {
     id: 'emotion-tease',
-    title: 'Case 10: Expression — banter (expects teasing or happy with a level)',
-    description: 'Not covered by the prompt examples; checks level variety.',
+    title: 'Case 10: Expression — banter (expects teasing or happy)',
+    description: 'Checks natural playful emotion selection without intensity levels.',
     customLore: '',
     userPrompt: 'I bet you cannot beat me at rock paper scissors.'
   },
   {
     id: 'emotion-nervous',
-    title: 'Case 11: Expression — caught out (expects cold-sweat)',
-    description: 'Not covered by the prompt examples; checks the cold-sweat modifier.',
+    title: 'Case 11: Expression — caught out (expects +cold-sweat)',
+    description: 'Checks the +cold-sweat binary overlay.',
     customLore: '',
     userPrompt: 'Wait, did you just delete my homework file by accident?'
   }
