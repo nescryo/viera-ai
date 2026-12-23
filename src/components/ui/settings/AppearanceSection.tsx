@@ -48,6 +48,14 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
     cardRefs.current[next]?.focus();
   };
 
+  const handleResetToDefault = () => {
+    onSelectBackgroundTheme(DEFAULT_BACKGROUND_THEME_ID);
+    const defaultIndex = BACKGROUND_THEMES.findIndex(
+      (theme) => theme.id === DEFAULT_BACKGROUND_THEME_ID
+    );
+    cardRefs.current[defaultIndex >= 0 ? defaultIndex : 0]?.focus();
+  };
+
   return (
     <section className="appearance-section" aria-label="Appearance settings">
       <div className="appearance-header">
@@ -57,7 +65,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
             <button
               type="button"
               className="appearance-reset-btn"
-              onClick={() => onSelectBackgroundTheme(DEFAULT_BACKGROUND_THEME_ID)}
+              onClick={handleResetToDefault}
             >
               <RotateCcw size={12} />
               <span>Reset to default</span>
