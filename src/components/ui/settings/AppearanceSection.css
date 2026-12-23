@@ -1,0 +1,157 @@
+/* ==========================================================================
+   APPEARANCE SECTION (Settings -> Appearance tab)
+   Imported by AppearanceSection.tsx. Shares tokens (index.css) and
+   settings modal chrome (settings/settings.css).
+   ========================================================================== */
+
+.appearance-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.appearance-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.appearance-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.appearance-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.appearance-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent-light);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.appearance-reset-btn:hover {
+  text-decoration: underline;
+}
+
+.appearance-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.appearance-theme-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--field-bg);
+  color: var(--text-normal);
+  font-family: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.appearance-theme-card:hover {
+  border-color: var(--border-glass);
+  background: var(--field-bg-hover);
+  transform: translateY(-1px);
+}
+
+.appearance-theme-card.is-selected {
+  border-color: rgba(99, 102, 241, 0.75);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.35);
+}
+
+.appearance-theme-card:focus-visible {
+  outline: 2px solid var(--accent-light) !important;
+  outline-offset: 2px !important;
+}
+
+.appearance-swatch {
+  position: relative;
+  width: 100%;
+  height: 70px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.appearance-swatch-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.appearance-swatch-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.appearance-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px 11px;
+}
+
+.appearance-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appearance-card-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.appearance-default-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.appearance-card-desc {
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+@media (max-width: 520px) {
+  .appearance-theme-grid {
+    grid-template-columns: 1fr;
+  }
+}

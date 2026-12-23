@@ -1,0 +1,232 @@
+/* ==========================================================================
+   SCENE BACKGROUND THEMES
+   Applied via `data-bg-theme` on `.app-container`.
+   The default `minimal-dark` backdrop and chat tokens live in App.css;
+   every override below adapts the backdrop, glow (::before), ambient CSS
+   particles (::after), and chat palette (bubbles, input bar, send button)
+   while keeping modals and other UI surfaces consistent.
+   ========================================================================== */
+
+/* Deep Sea: abyssal navy-to-teal gradient with soft ocean glow and rising bubbles */
+.app-container[data-bg-theme='deep-sea'] {
+  background-color: var(--bg-tertiary);
+  background-image: linear-gradient(180deg, #080c22 0%, #09132b 45%, #081f2d 80%, #09262f 100%);
+  --chat-bubble-ai-bg: rgba(8, 20, 34, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(8, 22, 36, 0.82);
+  --chat-bubble-ai-border: rgba(125, 211, 252, 0.1);
+  --chat-bubble-user-bg: rgba(18, 92, 118, 0.5);
+  --chat-bubble-user-bg-solid: rgba(16, 84, 108, 0.82);
+  --chat-bubble-user-border: rgba(125, 211, 252, 0.17);
+  --chat-bubble-narrative: #96bccb;
+  --chat-input-bg: rgba(7, 18, 32, 0.62);
+  --chat-input-bg-solid: rgba(7, 20, 34, 0.84);
+  --chat-input-border: rgba(125, 211, 252, 0.1);
+  --chat-input-focus-border: rgba(56, 189, 248, 0.45);
+  --chat-send-bg: #14728e;
+  --chat-send-hover-bg: #105f77;
+}
+
+.app-container[data-bg-theme='deep-sea']::before {
+  background:
+    radial-gradient(ellipse 38% 55% at 50% 42%, rgba(70, 150, 255, 0.14) 0%, rgba(40, 110, 200, 0.06) 45%, transparent 75%),
+    radial-gradient(ellipse 60% 25% at 50% 100%, rgba(0, 200, 210, 0.08) 0%, transparent 80%);
+}
+
+.app-container[data-bg-theme='deep-sea']::after {
+  inset: -20% 0 0 0;
+  background-image:
+    radial-gradient(circle, rgba(170, 225, 255, 0.35) 0 2px, transparent 3px),
+    radial-gradient(circle, rgba(170, 225, 255, 0.25) 0 3px, transparent 4px),
+    radial-gradient(circle, rgba(170, 225, 255, 0.2) 0 1.5px, transparent 2.5px);
+  background-size: 260px 320px, 410px 470px, 170px 230px;
+  background-position: 20px 0, 140px 90px, 60px 40px;
+  opacity: 0.4;
+  animation: bubble-rise 40s linear infinite;
+}
+
+@keyframes bubble-rise {
+  from { background-position: 20px 0, 140px 90px, 60px 40px; }
+  to { background-position: 20px -320px, 140px -380px, 60px -190px; }
+}
+
+/* Cosmic Night: starlit indigo nebula + slow drifting starfield */
+.app-container[data-bg-theme='cosmic-night'] {
+  background-color: #070614;
+  background-image: linear-gradient(180deg, #070616 0%, #110c2a 44%, #1a113b 78%, #101230 100%);
+  --chat-bubble-ai-bg: rgba(16, 13, 35, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(17, 14, 38, 0.82);
+  --chat-bubble-ai-border: rgba(196, 181, 253, 0.1);
+  --chat-bubble-user-bg: rgba(98, 66, 178, 0.48);
+  --chat-bubble-user-bg-solid: rgba(88, 56, 162, 0.8);
+  --chat-bubble-user-border: rgba(196, 181, 253, 0.17);
+  --chat-bubble-narrative: #b2a6cf;
+  --chat-input-bg: rgba(14, 11, 32, 0.62);
+  --chat-input-bg-solid: rgba(15, 12, 36, 0.84);
+  --chat-input-border: rgba(196, 181, 253, 0.1);
+  --chat-input-focus-border: rgba(167, 139, 250, 0.46);
+  --chat-send-bg: #6d4fc2;
+  --chat-send-hover-bg: #5c3fad;
+}
+
+.app-container[data-bg-theme='cosmic-night']::before {
+  background:
+    radial-gradient(ellipse 44% 52% at 50% 40%, rgba(129, 140, 248, 0.2) 0%, rgba(99, 102, 241, 0.08) 46%, transparent 76%),
+    radial-gradient(ellipse 52% 30% at 22% 24%, rgba(168, 85, 247, 0.13) 0%, transparent 72%),
+    radial-gradient(ellipse 58% 24% at 76% 88%, rgba(56, 189, 248, 0.11) 0%, transparent 76%);
+}
+
+.app-container[data-bg-theme='cosmic-night']::after {
+  inset: 0;
+  background-image:
+    radial-gradient(circle, rgba(240, 244, 255, 0.65) 0 1px, transparent 2px),
+    radial-gradient(circle, rgba(196, 181, 253, 0.5) 0 1.4px, transparent 2.6px),
+    radial-gradient(circle, rgba(125, 211, 252, 0.45) 0 1px, transparent 2px);
+  background-size: 240px 240px, 360px 360px, 180px 180px;
+  background-position: 0 0, 120px 60px, 45px 90px;
+  opacity: 0.58;
+  animation: viera-star-drift 55s linear infinite;
+}
+
+@keyframes viera-star-drift {
+  from { background-position: 0 0, 120px 60px, 45px 90px; }
+  to { background-position: 240px -240px, 480px -300px, 225px -90px; }
+}
+
+/* Sunset Dusk: twilight plum zenith warming into an amber-rose horizon */
+.app-container[data-bg-theme='sunset-dusk'] {
+  background-color: #160c1a;
+  background-image: linear-gradient(180deg, #0d0b1e 0%, #1e132c 38%, #34192d 72%, #4a232b 100%);
+  --chat-bubble-ai-bg: rgba(28, 16, 26, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(28, 16, 26, 0.82);
+  --chat-bubble-ai-border: rgba(253, 186, 116, 0.1);
+  --chat-bubble-user-bg: rgba(146, 66, 44, 0.5);
+  --chat-bubble-user-bg-solid: rgba(130, 58, 38, 0.82);
+  --chat-bubble-user-border: rgba(253, 186, 116, 0.17);
+  --chat-bubble-narrative: #c9aba3;
+  --chat-input-bg: rgba(24, 14, 24, 0.64);
+  --chat-input-bg-solid: rgba(26, 15, 25, 0.84);
+  --chat-input-border: rgba(253, 186, 116, 0.1);
+  --chat-input-focus-border: rgba(251, 146, 60, 0.44);
+  --chat-send-bg: #a85136;
+  --chat-send-hover-bg: #91432b;
+}
+
+.app-container[data-bg-theme='sunset-dusk']::before {
+  background:
+    radial-gradient(ellipse 46% 50% at 50% 46%, rgba(251, 146, 60, 0.18) 0%, rgba(244, 114, 182, 0.08) 48%, transparent 76%),
+    radial-gradient(ellipse 75% 32% at 50% 100%, rgba(251, 191, 36, 0.16) 0%, rgba(249, 115, 22, 0.07) 48%, transparent 80%);
+}
+
+.app-container[data-bg-theme='sunset-dusk']::after {
+  inset: 0;
+  background-image:
+    radial-gradient(circle, rgba(253, 214, 152, 0.45) 0 1.6px, transparent 3px),
+    radial-gradient(circle, rgba(251, 146, 60, 0.35) 0 2.2px, transparent 3.6px),
+    radial-gradient(circle, rgba(254, 240, 138, 0.32) 0 1.2px, transparent 2.4px);
+  background-size: 260px 300px, 380px 420px, 190px 240px;
+  background-position: 20px 0, 140px 90px, 60px 40px;
+  opacity: 0.48;
+  animation: viera-ember-rise 36s linear infinite;
+}
+
+@keyframes viera-ember-rise {
+  from { background-position: 20px 0, 140px 90px, 60px 40px; }
+  to { background-position: 20px -300px, 140px -330px, 60px -200px; }
+}
+
+/* Sakura Bloom: moonlit plum dusk with rose aura and drifting petals */
+.app-container[data-bg-theme='sakura-bloom'] {
+  background-color: #160e1c;
+  background-image: linear-gradient(180deg, #120c1c 0%, #21132b 44%, #311936 78%, #3d1e3b 100%);
+  --chat-bubble-ai-bg: rgba(28, 15, 32, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(29, 16, 34, 0.82);
+  --chat-bubble-ai-border: rgba(249, 168, 212, 0.11);
+  --chat-bubble-user-bg: rgba(142, 54, 98, 0.48);
+  --chat-bubble-user-bg-solid: rgba(126, 46, 86, 0.82);
+  --chat-bubble-user-border: rgba(249, 168, 212, 0.18);
+  --chat-bubble-narrative: #caa9be;
+  --chat-input-bg: rgba(25, 14, 29, 0.64);
+  --chat-input-bg-solid: rgba(26, 15, 31, 0.84);
+  --chat-input-border: rgba(249, 168, 212, 0.1);
+  --chat-input-focus-border: rgba(244, 114, 182, 0.44);
+  --chat-send-bg: #a34374;
+  --chat-send-hover-bg: #8d3662;
+}
+
+.app-container[data-bg-theme='sakura-bloom']::before {
+  background:
+    radial-gradient(ellipse 44% 52% at 50% 42%, rgba(244, 114, 182, 0.18) 0%, rgba(217, 70, 239, 0.07) 48%, transparent 76%),
+    radial-gradient(ellipse 65% 28% at 50% 98%, rgba(251, 207, 232, 0.12) 0%, transparent 78%);
+}
+
+.app-container[data-bg-theme='sakura-bloom']::after {
+  inset: 0;
+  background-image:
+    radial-gradient(ellipse 4px 2.2px, rgba(251, 207, 232, 0.48) 0 60%, transparent 100%),
+    radial-gradient(ellipse 5px 2.6px, rgba(249, 168, 212, 0.36) 0 58%, transparent 100%),
+    radial-gradient(ellipse 3px 1.8px, rgba(253, 242, 248, 0.34) 0 60%, transparent 100%);
+  background-size: 280px 320px, 400px 440px, 200px 260px;
+  background-position: 0 0, 130px 70px, 50px 110px;
+  opacity: 0.48;
+  animation: viera-petal-fall 34s linear infinite;
+}
+
+@keyframes viera-petal-fall {
+  from { background-position: 0 0, 130px 70px, 50px 110px; }
+  to { background-position: 280px 320px, 530px 510px, 250px 370px; }
+}
+
+/* Emerald Grove: moonlit jade forest canopy with warm drifting fireflies */
+.app-container[data-bg-theme='emerald-grove'] {
+  background-color: #061312;
+  background-image: linear-gradient(180deg, #061113 0%, #091d1c 44%, #0c2b26 78%, #103329 100%);
+  --chat-bubble-ai-bg: rgba(8, 23, 22, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(8, 24, 23, 0.82);
+  --chat-bubble-ai-border: rgba(110, 231, 183, 0.1);
+  --chat-bubble-user-bg: rgba(22, 98, 76, 0.5);
+  --chat-bubble-user-bg-solid: rgba(18, 86, 66, 0.82);
+  --chat-bubble-user-border: rgba(110, 231, 183, 0.17);
+  --chat-bubble-narrative: #97bfb0;
+  --chat-input-bg: rgba(7, 20, 19, 0.62);
+  --chat-input-bg-solid: rgba(7, 22, 21, 0.84);
+  --chat-input-border: rgba(110, 231, 183, 0.1);
+  --chat-input-focus-border: rgba(52, 211, 153, 0.42);
+  --chat-send-bg: #1d7a5f;
+  --chat-send-hover-bg: #16664f;
+}
+
+.app-container[data-bg-theme='emerald-grove']::before {
+  background:
+    radial-gradient(ellipse 42% 54% at 50% 42%, rgba(52, 211, 153, 0.15) 0%, rgba(16, 185, 129, 0.06) 46%, transparent 76%),
+    radial-gradient(ellipse 60% 26% at 50% 100%, rgba(163, 230, 53, 0.09) 0%, transparent 78%);
+}
+
+.app-container[data-bg-theme='emerald-grove']::after {
+  inset: 0;
+  background-image:
+    radial-gradient(circle, rgba(190, 242, 100, 0.48) 0 1.8px, transparent 3.4px),
+    radial-gradient(circle, rgba(110, 231, 183, 0.36) 0 2.4px, transparent 4px),
+    radial-gradient(circle, rgba(217, 249, 157, 0.32) 0 1.3px, transparent 2.5px);
+  background-size: 260px 300px, 360px 400px, 200px 240px;
+  background-position: 30px 0, 150px 80px, 70px 40px;
+  opacity: 0.5;
+  animation: viera-firefly-drift 38s linear infinite;
+}
+
+@keyframes viera-firefly-drift {
+  from { background-position: 30px 0, 150px 80px, 70px 40px; }
+  to { background-position: -230px -300px, -210px -320px, -130px -200px; }
+}
+
+/* Preserve mobile GPU optimization and reduced-motion safety across all themes */
+@media (max-width: 768px), (pointer: coarse) {
+  .app-container[data-bg-theme]::after {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-container[data-bg-theme]::after {
+    animation: none;
+  }
+}

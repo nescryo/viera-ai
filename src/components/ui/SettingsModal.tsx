@@ -11,10 +11,11 @@ import { DEFAULT_CHARACTER_PACKAGE } from '../../characters/registry';
 import { AiSection, type ValidationStatus } from './settings/AiSection';
 import { VoiceEngineFields } from './settings/VoiceEngineFields';
 import { CharacterSection, type CharacterSectionProps } from './settings/CharacterSection';
+import { AppearanceSection, type AppearanceSectionProps } from './settings/AppearanceSection';
 import './forms/forms.css';
 import './settings/settings.css';
 
-export type SettingsTab = 'chat' | 'voice' | 'character';
+export type SettingsTab = 'chat' | 'voice' | 'character' | 'appearance';
 
 interface SettingsModalProps {
   apiConfig: ApiConfig;
@@ -24,12 +25,15 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   /** Character identity, long-term memory, and saved notes props rendered inside the Character tab. */
   character?: CharacterSectionProps;
+  /** Appearance preferences rendered inside the Appearance tab. */
+  appearance?: AppearanceSectionProps;
 }
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'chat', label: 'Chat' },
   { id: 'voice', label: 'Voice' },
   { id: 'character', label: 'Character' },
+  { id: 'appearance', label: 'Appearance' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -37,7 +41,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveConfig,
   onClose,
   initialTab = 'chat',
-  character
+  character,
+  appearance
 }) => {
   // Determine initial provider from apiConfig
   const initialProvider = (() => {
@@ -491,18 +496,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ))}
         </div>
 
-        {activeTab === 'character' ? (
+        {activeTab === 'character' || activeTab === 'appearance' ? (
           <div className="settings-form">
             <div
               className="settings-modal-body"
               role="tabpanel"
-              id="settings-panel-character"
-              aria-labelledby="settings-tab-character"
+              id={`settings-panel-${activeTab}`}
+              aria-labelledby={`settings-tab-${activeTab}`}
             >
-              {character ? (
-                <CharacterSection {...character} />
+              {activeTab === 'character' ? (
+                character ? (
+                  <CharacterSection {...character} />
+                ) : (
+                  <p className="field-hint">Character settings are unavailable.</p>
+                )
+              ) : appearance ? (
+                <AppearanceSection {...appearance} />
               ) : (
-                <p className="field-hint">Character settings are unavailable.</p>
+                <p className="field-hint">Appearance settings are unavailable.</p>
               )}
             </div>
 

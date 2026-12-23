@@ -9,9 +9,23 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background-color: var(--bg-tertiary);
-  /* Deep-sea gradient: navy at the top, dark teal at the bottom */
-  background-image: linear-gradient(180deg, #080c22 0%, #09132b 45%, #081f2d 80%, #09262f 100%);
+  /* Default Minimal Dark studio backdrop (other presets live in styles/backgroundThemes.css) */
+  background-color: #0a0b0f;
+  background-image: linear-gradient(180deg, #0a0b10 0%, #11131b 52%, #161923 100%);
+  /* Default Minimal Dark chat palette (bubbles, input bar, send button) */
+  --chat-bubble-ai-bg: rgba(16, 18, 25, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(16, 18, 25, 0.82);
+  --chat-bubble-ai-border: rgba(255, 255, 255, 0.07);
+  --chat-bubble-user-bg: rgba(79, 86, 196, 0.48);
+  --chat-bubble-user-bg-solid: rgba(68, 74, 172, 0.8);
+  --chat-bubble-user-border: rgba(165, 180, 252, 0.16);
+  --chat-bubble-narrative: #94a3b8;
+  --chat-input-bg: rgba(14, 16, 23, 0.62);
+  --chat-input-bg-solid: rgba(14, 16, 23, 0.84);
+  --chat-input-border: rgba(255, 255, 255, 0.08);
+  --chat-input-focus-border: rgba(129, 140, 248, 0.48);
+  --chat-send-bg: #5558d9;
+  --chat-send-hover-bg: #4649c2;
 }
 
 /* Soft radial glow behind the character */
@@ -22,31 +36,19 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 38% 55% at 50% 42%, rgba(70, 150, 255, 0.14) 0%, rgba(40, 110, 200, 0.06) 45%, transparent 75%),
-    radial-gradient(ellipse 60% 25% at 50% 100%, rgba(0, 200, 210, 0.08) 0%, transparent 80%);
+    radial-gradient(ellipse 44% 56% at 50% 42%, rgba(255, 255, 255, 0.07) 0%, rgba(148, 163, 184, 0.03) 48%, transparent 76%);
 }
 
-/* Drifting bubbles (CSS only) */
+/* Ambient particle layer (inactive on Minimal Dark, activated by themed presets) */
 .app-container::after {
   content: '';
   position: absolute;
-  inset: -20% 0 0 0;
+  inset: 0;
   z-index: 0;
   pointer-events: none;
-  background-image:
-    radial-gradient(circle, rgba(170, 225, 255, 0.35) 0 2px, transparent 3px),
-    radial-gradient(circle, rgba(170, 225, 255, 0.25) 0 3px, transparent 4px),
-    radial-gradient(circle, rgba(170, 225, 255, 0.2) 0 1.5px, transparent 2.5px);
-  background-size: 260px 320px, 410px 470px, 170px 230px;
-  background-position: 20px 0, 140px 90px, 60px 40px;
-  opacity: 0.4;
-  animation: bubble-rise 40s linear infinite;
-}
-
-/* Each layer moves up by exactly one tile height, so the loop is seamless */
-@keyframes bubble-rise {
-  from { background-position: 20px 0, 140px 90px, 60px 40px; }
-  to { background-position: 20px -320px, 140px -380px, 60px -190px; }
+  background-image: none;
+  opacity: 0;
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -533,7 +535,8 @@
 }
 
 .chat-bubble {
-  background: rgba(10, 14, 28, 0.55);
+  background: var(--chat-bubble-ai-bg, rgba(16, 18, 25, 0.58));
+  box-shadow: inset 0 0 0 1px var(--chat-bubble-ai-border, rgba(255, 255, 255, 0.07));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   padding: 10px 14px;
@@ -542,10 +545,12 @@
   line-height: 1.55;
   color: #f1f5f9;
   overflow-wrap: anywhere;
+  transition: background-color 0.25s ease, box-shadow 0.25s ease;
 }
 
 .chat-message--user .chat-bubble {
-  background: rgba(99, 102, 241, 0.55);
+  background: var(--chat-bubble-user-bg, rgba(79, 86, 196, 0.48));
+  box-shadow: inset 0 0 0 1px var(--chat-bubble-user-border, rgba(165, 180, 252, 0.16));
   border-radius: 18px 18px 6px 18px;
   color: #ffffff;
 }
@@ -593,7 +598,7 @@
 }
 
 .chat-narrative {
-  color: #94a3b8;
+  color: var(--chat-bubble-narrative, #94a3b8);
   font-style: italic;
   font-weight: 400;
   margin: 0 0.25rem;
@@ -649,7 +654,7 @@
 .chat-typing span {
   width: 6px;
   height: 6px;
-  background: var(--text-muted);
+  background: var(--chat-bubble-narrative, var(--text-muted));
   border-radius: 50%;
   animation: bounce 1.4s infinite ease-in-out both;
 }
@@ -670,15 +675,15 @@
   margin-top: 10px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(10, 14, 28, 0.6);
+  background: var(--chat-input-bg, rgba(14, 16, 23, 0.62));
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: border-color 0.2s ease;
+  border: 1px solid var(--chat-input-border, rgba(255, 255, 255, 0.08));
+  transition: border-color 0.2s ease, background-color 0.25s ease;
 }
 
 .chat-input-form:focus-within {
-  border-color: var(--focus-ring);
+  border-color: var(--chat-input-focus-border, var(--focus-ring));
 }
 
 .chat-input {
@@ -736,12 +741,12 @@
 }
 
 .send-btn {
-  background: var(--accent-iris);
+  background: var(--chat-send-bg, var(--accent-iris));
   color: #fff;
 }
 
 .send-btn:hover:not(:disabled) {
-  background: var(--accent-iris-hover);
+  background: var(--chat-send-hover-bg, var(--accent-iris-hover));
 }
 
 /* Nothing to send: the button steps back instead of looking broken */
@@ -1285,17 +1290,17 @@
   .chat-bubble {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: rgba(10, 14, 28, 0.78);
+    background: var(--chat-bubble-ai-bg-solid, rgba(16, 18, 25, 0.82));
   }
 
   .chat-message--user .chat-bubble {
-    background: rgba(79, 82, 204, 0.78);
+    background: var(--chat-bubble-user-bg-solid, rgba(68, 74, 172, 0.8));
   }
 
   .chat-input-form {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: rgba(10, 14, 28, 0.82);
+    background: var(--chat-input-bg-solid, rgba(14, 16, 23, 0.84));
   }
 
   /* 16px prevents mobile Safari from auto-zooming the viewport on focus. */
@@ -1328,5 +1333,11 @@ html.keyboard-open .chat-messages-feed {
 
   .pulseGlow, .speaking-active, .chat-typing span {
     animation: none !important;
+  }
+
+  .chat-bubble,
+  .chat-input-form,
+  .send-btn {
+    transition: none;
   }
 }
