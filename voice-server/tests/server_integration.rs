@@ -1,0 +1,357 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::Router;
+use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use tokio::net::TcpListener;
+use tokio_tungstenite::accept_async;
+use tokio_tungstenite::tungstenite::protocol::Message;
+use tower::ServiceExt;
+
+use viera_voice_server::config::ServerConfig;
+use viera_voice_server::edge_tts::{
+    build_speech_config_message, build_ssml_message, build_ws_url, escape_ssml_text,
+    extract_voice_locale, generate_sec_ms_gec, is_turn_end_message, parse_binary_audio_frame,
+    EdgeSynthesizer, EdgeTtsClient, EdgeTtsError, TtsRequest,
+};
+use viera_voice_server::fish_proxy::{build_upstream_url, FishProxyClient};
+use viera_voice_server::{build_router, AppState};
+
+struct StubSynthesizer {
+    calls: Arc<Mutex<Vec<TtsRequest>>>,
+    fail_voice: Option<String>,
+    audio: Bytes,
+}
+
+impl EdgeSynthesizer for StubSynthesizer {
+    fn synthesize<'a>(
+        &'a self,
+        request: &'a TtsRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Bytes, EdgeTtsError>> + Send + 'a>> {
+        let calls = Arc::clone(&self.calls);
+        let fail_voice = self.fail_voice.clone();
+        let audio = self.audio.clone();
+        Box::pin(async move {
+            calls.lock().unwrap().push(request.clone());
+            if fail_voice.as_deref() == Some(request.voice.as_str()) {
+                return Err(EdgeTtsError::WebSocket("simulated primary voice failure".into()));
+            }
+            Ok(audio)
+        })
+    }
+}
+
+fn make_binary_frame(header_text: &str, payload: &[u8]) -> Vec<u8> {
+    let header_bytes = header_text.as_bytes();
+    let len = u16::try_from(header_bytes.len()).expect("header fits in u16");
+    let mut frame = Vec::with_capacity(2 + header_bytes.len() + payload.len());
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.extend_from_slice(header_bytes);
+    frame.extend_from_slice(payload);
+    frame
+}
+
+#[test]
+fn sec_ms_gec_is_deterministic_within_5_min_window() {
+    let token = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+    let t1 = generate_sec_ms_gec(1_700_000_100, token);
+    let t2 = generate_sec_ms_gec(1_700_000_399, token);
+    let t3 = generate_sec_ms_gec(1_700_000_400, token);
+
+    assert_eq!(t1.len(), 64);
+    assert!(t1.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase()));
+    assert_eq!(t1, t2, "timestamps in the same 5-minute window must share a token");
+    assert_ne!(t1, t3, "crossing a 5-minute boundary must rotate the token");
+}
+
+#[test]
+fn ws_url_uses_expected_auth_query_param_per_endpoint() {
+    let v2 = build_ws_url(
+        "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1",
+        "TOKEN",
+        "GEC",
+        "1-143.0.3650.75",
+        "conn1",
+    )
+    .unwrap();
+    assert!(v2.as_str().contains("Ocp-Apim-Subscription-Key=TOKEN"));
+    assert!(v2.as_str().contains("Sec-MS-GEC=GEC"));
+
+    let v1 = build_ws_url(
+        "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1",
+        "TOKEN",
+        "GEC",
+        "1-143.0.3650.75",
+        "conn1",
+    )
+    .unwrap();
+    assert!(v1.as_str().contains("TrustedClientToken=TOKEN"));
+}
+
+#[test]
+fn ssml_escaping_and_locale_extraction_work_safely() {
+    let escaped = escape_ssml_text("Hello <DeepSeek> & \"friends\" '\u{0000}\u{0007}こんにちは'");
+    assert_eq!(
+        escaped,
+        "Hello &lt;DeepSeek&gt; &amp; &quot;friends&quot; &apos;こんにちは&apos;"
+    );
+
+    assert_eq!(extract_voice_locale("ja-JP-NanamiNeural"), "ja-JP");
+    assert_eq!(extract_voice_locale("en-US-AnaNeural"), "en-US");
+    assert_eq!(extract_voice_locale("invalid"), "en-US");
+
+    let req = TtsRequest::new("A & B", "ja-JP-NanamiNeural");
+    let ssml = build_ssml_message("req123", "Wed, 23 Dec 2026 00:00:00 GMT", &req);
+    assert!(ssml.contains("Path:ssml\r\n\r\n"));
+    assert!(ssml.contains("xml:lang='ja-JP'"));
+    assert!(ssml.contains("<voice name='ja-JP-NanamiNeural'>"));
+    assert!(ssml.contains(">A &amp; B<"));
+
+    let cfg = build_speech_config_message("Wed, 23 Dec 2026 00:00:00 GMT");
+    assert!(cfg.contains("Path:speech.config\r\n\r\n"));
+    assert!(cfg.contains("audio-24khz-48kbitrate-mono-mp3"));
+}
+
+#[test]
+fn binary_audio_frame_and_turn_end_parsing() {
+    let audio_frame = make_binary_frame(
+        "X-RequestId:abc\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n",
+        b"\xFF\xFB\x90\x00",
+    );
+    assert_eq!(parse_binary_audio_frame(&audio_frame), Some(&b"\xFF\xFB\x90\x00"[..]));
+
+    let meta_frame = make_binary_frame("X-RequestId:abc\r\nPath:audio.metadata\r\n", b"{}");
+    assert_eq!(parse_binary_audio_frame(&meta_frame), None);
+    assert_eq!(parse_binary_audio_frame(&[0x00]), None);
+    assert_eq!(parse_binary_audio_frame(&[0xFF, 0xFF, 0x01]), None);
+
+    assert!(is_turn_end_message("X-RequestId:abc\r\nPath:turn.end\r\n\r\n"));
+    assert!(!is_turn_end_message("X-RequestId:abc\r\nPath:turn.start\r\n\r\n"));
+}
+
+#[test]
+fn fish_proxy_url_builder_blocks_traversal_and_preserves_query() {
+    let ok = build_upstream_url("https://api.fish.audio", "v1/tts", Some("format=mp3")).unwrap();
+    assert_eq!(ok.as_str(), "https://api.fish.audio/v1/tts?format=mp3");
+
+    assert!(build_upstream_url("https://api.fish.audio", "../secret", None).is_err());
+    assert!(build_upstream_url("https://api.fish.audio", "http://evil.example/x", None).is_err());
+}
+
+#[tokio::test]
+async fn edge_tts_client_streams_audio_over_local_mock_websocket() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server_task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+
+        let msg1 = ws.next().await.unwrap().unwrap();
+        let msg2 = ws.next().await.unwrap().unwrap();
+        let text1 = msg1.into_text().unwrap();
+        let text2 = msg2.into_text().unwrap();
+
+        assert!(text1.contains("Path:speech.config"));
+        assert!(text2.contains("Path:ssml"));
+        assert!(text2.contains("こんにちは"));
+
+        let f1 = make_binary_frame("X-RequestId:1\r\nPath:audio\r\n", b"MP3_PART_1_");
+        let f2 = make_binary_frame("X-RequestId:1\r\nPath:audio\r\n", b"MP3_PART_2");
+        ws.send(Message::Binary(f1.into())).await.unwrap();
+        ws.send(Message::Binary(f2.into())).await.unwrap();
+        ws.send(Message::Text("X-RequestId:1\r\nPath:turn.end\r\n\r\n".into()))
+            .await
+            .unwrap();
+    });
+
+    let cfg = ServerConfig {
+        edge_wss_endpoints: vec![format!("ws://{addr}/edge/v1")],
+        request_timeout: Duration::from_secs(5),
+        ..ServerConfig::default()
+    };
+    let client = EdgeTtsClient::from_config(&cfg);
+    let audio = client
+        .synthesize_audio(&TtsRequest::new("こんにちは", "ja-JP-NanamiNeural"))
+        .await
+        .unwrap();
+
+    server_task.await.unwrap();
+    assert_eq!(audio, Bytes::from_static(b"MP3_PART_1_MP3_PART_2"));
+}
+
+#[tokio::test]
+async fn routes_support_root_health_tts_fallback_and_cors() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let state = AppState {
+        synthesizer: Arc::new(StubSynthesizer {
+            calls: Arc::clone(&calls),
+            fail_voice: Some("ja-JP-NanamiNeural".to_string()),
+            audio: Bytes::from_static(b"FAKE_MP3_DATA"),
+        }),
+        fish_proxy: FishProxyClient::new("http://127.0.0.1:1", Duration::from_secs(2)).unwrap(),
+        primary_voice: "ja-JP-NanamiNeural".to_string(),
+        fallback_voice: "en-US-AnaNeural".to_string(),
+    };
+    let app = build_router(state);
+
+    // 1. Root route matches vits_server.py
+    let root_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(root_resp.status(), StatusCode::OK);
+    assert_eq!(
+        root_resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        Some(&HeaderValue::from_static("*"))
+    );
+    let root_body = axum::body::to_bytes(root_resp.into_body(), 1024).await.unwrap();
+    assert_eq!(&root_body[..], b"Viera Local VITS Voice Server Online!");
+
+    // 2. Health endpoint
+    let health_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::OK);
+
+    // 3. Empty text rejected with 400
+    let bad_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/tts?text=%20%20")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+    // 4. Primary voice fails -> automatic fallback to en-US-AnaNeural
+    let tts_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/tts?text=Hello%20Viera&character=DeepSeek-chan")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tts_resp.status(), StatusCode::OK);
+    assert_eq!(
+        tts_resp.headers().get(header::CONTENT_TYPE),
+        Some(&HeaderValue::from_static("audio/mpeg"))
+    );
+    assert_eq!(
+        tts_resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        Some(&HeaderValue::from_static("*"))
+    );
+    let body = axum::body::to_bytes(tts_resp.into_body(), 1024).await.unwrap();
+    assert_eq!(&body[..], b"FAKE_MP3_DATA");
+
+    let recorded = calls.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].voice, "ja-JP-NanamiNeural");
+    assert_eq!(recorded[1].voice, "en-US-AnaNeural");
+}
+
+#[tokio::test]
+async fn fish_audio_proxy_forwards_headers_and_streams_audio() {
+    #[derive(Clone)]
+    struct UpstreamCapture {
+        captured: Arc<Mutex<Option<(String, String, String)>>>,
+    }
+
+    let captured = Arc::new(Mutex::new(None));
+    let upstream_app = Router::new()
+        .route(
+            "/v1/tts",
+            post(
+                |State(cap): State<UpstreamCapture>, headers: HeaderMap, body: Bytes| async move {
+                    let auth = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let model = headers
+                        .get("model")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let body_str = String::from_utf8_lossy(&body).to_string();
+                    *cap.captured.lock().unwrap() = Some((auth, model, body_str));
+
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"))],
+                        Bytes::from_static(b"FISH_AUDIO_BYTES"),
+                    )
+                        .into_response()
+                },
+            ),
+        )
+        .with_state(UpstreamCapture {
+            captured: Arc::clone(&captured),
+        });
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream_app).await.unwrap();
+    });
+
+    let state = AppState {
+        synthesizer: Arc::new(StubSynthesizer {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            fail_voice: None,
+            audio: Bytes::new(),
+        }),
+        fish_proxy: FishProxyClient::new(
+            format!("http://{upstream_addr}"),
+            Duration::from_secs(5),
+        )
+        .unwrap(),
+        primary_voice: "ja-JP-NanamiNeural".to_string(),
+        fallback_voice: "en-US-AnaNeural".to_string(),
+    };
+    let app = build_router(state);
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/fish_audio_api/v1/tts")
+        .header(header::AUTHORIZATION, "Bearer test-token")
+        .header("model", "speech-1.6")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"text":"hello","format":"mp3"}"#))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE),
+        Some(&HeaderValue::from_static("audio/mpeg"))
+    );
+    assert_eq!(
+        resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        Some(&HeaderValue::from_static("*"))
+    );
+
+    let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+    assert_eq!(&body[..], b"FISH_AUDIO_BYTES");
+
+    let (auth, model, sent_body) = captured.lock().unwrap().clone().expect("upstream hit");
+    assert_eq!(auth, "Bearer test-token");
+    assert_eq!(model, "speech-1.6");
+    assert_eq!(sent_body, r#"{"text":"hello","format":"mp3"}"#);
+}
