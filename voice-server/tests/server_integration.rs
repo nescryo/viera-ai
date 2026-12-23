@@ -189,8 +189,33 @@ fn fish_proxy_url_builder_blocks_traversal_and_preserves_query() {
     let ok = build_upstream_url("https://api.fish.audio", "v1/tts", Some("format=mp3")).unwrap();
     assert_eq!(ok.as_str(), "https://api.fish.audio/v1/tts?format=mp3");
 
-    assert!(build_upstream_url("https://api.fish.audio", "../secret", None).is_err());
-    assert!(build_upstream_url("https://api.fish.audio", "http://evil.example/x", None).is_err());
+    let with_prefix =
+        build_upstream_url("https://proxy.example/fish", "v1/tts", None).unwrap();
+    assert_eq!(with_prefix.as_str(), "https://proxy.example/fish/v1/tts");
+
+    for bad_path in [
+        "../secret",
+        "v1/../secret",
+        "v1/%2e%2e/secret",
+        "v1/.%2e/secret",
+        "v1/./secret",
+        "v1\\..\\secret",
+        "v1/%5c../secret",
+        "v1/tts?injected=1",
+        "v1/tts%3Finjected=1",
+        "v1/tts#frag",
+        "v1/tts%23frag",
+        "http://evil.example/x",
+        "//evil.example/x",
+    ] {
+        assert!(
+            build_upstream_url("https://api.fish.audio/prefix", bad_path, None).is_err(),
+            "expected error for proxy tail path: {bad_path}"
+        );
+    }
+
+    assert!(FishProxyClient::new("ftp://api.fish.audio", Duration::from_secs(2)).is_err());
+    assert!(FishProxyClient::new("https://api.fish.audio?bad=1", Duration::from_secs(2)).is_err());
 }
 
 #[tokio::test]
@@ -401,4 +426,122 @@ async fn fish_audio_proxy_forwards_headers_and_streams_audio() {
     assert_eq!(auth, "Bearer test-token");
     assert_eq!(model, "speech-1.6");
     assert_eq!(sent_body, r#"{"text":"hello","format":"mp3"}"#);
+}
+
+#[tokio::test]
+async fn fish_audio_proxy_blocks_redirects_strips_cookies_and_avoids_chunked_get() {
+    use axum::routing::get;
+
+    let seen_headers: Arc<Mutex<Option<HeaderMap>>> = Arc::new(Mutex::new(None));
+    let seen_for_handler = Arc::clone(&seen_headers);
+
+    let upstream_app = Router::new()
+        .route(
+            "/v1/models",
+            get(move |headers: HeaderMap| {
+                let seen = Arc::clone(&seen_for_handler);
+                async move {
+                    *seen.lock().unwrap() = Some(headers);
+                    (
+                        StatusCode::OK,
+                        [
+                            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+                            (header::SET_COOKIE, HeaderValue::from_static("sid=secret")),
+                            (header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("https://evil.example")),
+                            (header::CONNECTION, HeaderValue::from_static("x-hop-secret")),
+                            (
+                                axum::http::HeaderName::from_static("x-hop-secret"),
+                                HeaderValue::from_static("drop-me"),
+                            ),
+                        ],
+                        r#"{"items":[]}"#,
+                    )
+                        .into_response()
+                }
+            }),
+        )
+        .route(
+            "/v1/redirect",
+            get(|| async {
+                (
+                    StatusCode::FOUND,
+                    [(header::LOCATION, HeaderValue::from_static("http://169.254.169.254/latest/meta-data/"))],
+                    "",
+                )
+                    .into_response()
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream_app).await.unwrap();
+    });
+
+    let state = AppState {
+        synthesizer: Arc::new(StubSynthesizer {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            fail_voice: None,
+            audio: Bytes::new(),
+        }),
+        fish_proxy: FishProxyClient::new(
+            format!("http://{upstream_addr}"),
+            Duration::from_secs(5),
+        )
+        .unwrap(),
+        primary_voice: "ja-JP-NanamiNeural".to_string(),
+        fallback_voice: "en-US-AnaNeural".to_string(),
+    };
+    let app = build_router(state);
+
+    // 1. GET must not send Transfer-Encoding: chunked, Cookie, or Connection-listed headers.
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/fish_audio_api/v1/models?page=1")
+        .header(header::COOKIE, "local_session=abc")
+        .header(header::CONNECTION, "x-client-hop")
+        .header("x-client-hop", "should-be-stripped")
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers().get(header::SET_COOKIE).is_none());
+    assert!(resp.headers().get("x-hop-secret").is_none());
+    assert_eq!(
+        resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        Some(&HeaderValue::from_static("*"))
+    );
+
+    let captured = seen_headers.lock().unwrap().clone().expect("upstream hit");
+    assert!(captured.get(header::COOKIE).is_none());
+    assert!(captured.get("x-client-hop").is_none());
+    assert!(captured.get(header::TRANSFER_ENCODING).is_none());
+
+    // 2. Upstream 302 must be returned as-is instead of followed by the proxy.
+    let redir_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/fish_audio_api/v1/redirect")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(redir_resp.status(), StatusCode::FOUND);
+
+    // 3. Raw encoded traversal / query injection in URI must be rejected with 400.
+    let bad_resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/fish_audio_api/v1/%2e%2e/secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
 }

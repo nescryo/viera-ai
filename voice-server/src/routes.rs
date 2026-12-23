@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -142,13 +142,17 @@ async fn tts_handler(
 async fn fish_proxy_handler(
     State(state): State<AppState>,
     method: Method,
-    Path(path): Path<String>,
     uri: Uri,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    let raw_tail = uri
+        .path()
+        .strip_prefix("/fish_audio_api/")
+        .or_else(|| uri.path().strip_prefix("/fish_audio_api"))
+        .unwrap_or("");
     state
         .fish_proxy
-        .forward(method, &path, uri.query(), &headers, body)
+        .forward(method, raw_tail, uri.query(), &headers, body)
         .await
 }
