@@ -16,7 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| EnvFilter::new("viera_voice_server=info"));
     tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
-    let config = ServerConfig::from_env();
+    let config = ServerConfig::from_env().map_err(std::io::Error::other)?;
     let synthesizer = Arc::new(EdgeTtsClient::from_config(&config));
     let fish_proxy = FishProxyClient::new(&config.fish_audio_base_url, config.request_timeout)?;
 

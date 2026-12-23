@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 use tower::ServiceExt;
 
-use viera_voice_server::config::ServerConfig;
+use viera_voice_server::config::{parse_bind_addr, ServerConfig};
 use viera_voice_server::edge_tts::{
     build_speech_config_message, build_ssml_message, build_ws_url, escape_ssml_text,
     extract_voice_locale, generate_sec_ms_gec, is_turn_end_message, parse_binary_audio_frame,
@@ -57,6 +58,52 @@ fn make_binary_frame(header_text: &str, payload: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(header_bytes);
     frame.extend_from_slice(payload);
     frame
+}
+
+#[test]
+fn server_config_parses_hosts_and_rejects_invalid_env() {
+    let default_cfg = ServerConfig::from_env_lookup(|_| None).unwrap();
+    assert_eq!(default_cfg.bind_addr.to_string(), "127.0.0.1:5000");
+
+    assert_eq!(parse_bind_addr("localhost", 5000).unwrap().to_string(), "127.0.0.1:5000");
+    assert_eq!(parse_bind_addr("::1", 5000).unwrap().to_string(), "[::1]:5000");
+    assert_eq!(parse_bind_addr("[::1]", 5001).unwrap().to_string(), "[::1]:5001");
+    assert_eq!(parse_bind_addr("0.0.0.0", 8080).unwrap().to_string(), "0.0.0.0:8080");
+    assert!(parse_bind_addr("not-a-host", 5000).is_err());
+
+    let valid_env: HashMap<&str, &str> = HashMap::from([
+        ("VIERA_VOICE_HOST", "::1"),
+        ("VIERA_VOICE_PORT", "5100"),
+        ("VIERA_VOICE_TIMEOUT_SECS", "45"),
+        ("EDGE_TTS_FALLBACK_VOICE", ""),
+        ("FISH_AUDIO_BASE_URL", "https://api.fish.audio/"),
+        ("EDGE_TTS_WSS_URL", "wss://example.com/a, ws://127.0.0.1:9000/b"),
+    ]);
+    let parsed = ServerConfig::from_env_lookup(|k| valid_env.get(k).map(|v| (*v).to_string()))
+        .unwrap();
+    assert_eq!(parsed.bind_addr.to_string(), "[::1]:5100");
+    assert_eq!(parsed.request_timeout, Duration::from_secs(45));
+    assert!(parsed.fallback_voice.is_empty());
+    assert_eq!(parsed.fish_audio_base_url, "https://api.fish.audio");
+    assert_eq!(parsed.edge_wss_endpoints.len(), 2);
+
+    // Invalid env vars must fail fast instead of silently falling back to defaults.
+    for (key, val) in [
+        ("VIERA_VOICE_HOST", "bad-hostname"),
+        ("VIERA_VOICE_HOST", "   "),
+        ("VIERA_VOICE_PORT", "99999"),
+        ("VIERA_VOICE_TIMEOUT_SECS", "0"),
+        ("VIERA_VOICE_TIMEOUT_SECS", "abc"),
+        ("EDGE_TTS_WSS_URL", ",,,"),
+        ("EDGE_TTS_WSS_URL", "https://not-ws.example.com"),
+        ("FISH_AUDIO_BASE_URL", "ftp://api.fish.audio"),
+    ] {
+        let env_map = HashMap::from([(key, val)]);
+        assert!(
+            ServerConfig::from_env_lookup(|k| env_map.get(k).map(|v| (*v).to_string())).is_err(),
+            "expected error for {key}={val}"
+        );
+    }
 }
 
 #[test]
