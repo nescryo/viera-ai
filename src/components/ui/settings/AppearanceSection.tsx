@@ -65,7 +65,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
           )}
         </div>
         <p className="field-hint">
-          Choose the backdrop and matching chat bubble palette. Changes apply immediately and stay saved on this device.
+          Choose the backdrop and matching chat palette. Changes apply immediately and stay saved on this device.
         </p>
       </div>
 

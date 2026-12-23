@@ -97,7 +97,7 @@ describe('backgroundThemeService', () => {
   });
 });
 
-const REQUIRED_CHAT_BUBBLE_TOKENS = [
+const REQUIRED_CHAT_THEME_TOKENS = [
   '--chat-bubble-ai-bg',
   '--chat-bubble-ai-bg-solid',
   '--chat-bubble-ai-border',
@@ -105,21 +105,27 @@ const REQUIRED_CHAT_BUBBLE_TOKENS = [
   '--chat-bubble-user-bg-solid',
   '--chat-bubble-user-border',
   '--chat-bubble-narrative',
+  '--chat-input-bg',
+  '--chat-input-bg-solid',
+  '--chat-input-border',
+  '--chat-input-focus-border',
+  '--chat-send-bg',
+  '--chat-send-hover-bg',
 ] as const;
 
-describe('backgroundThemes CSS chat bubble palettes', () => {
-  it('defines default chat bubble tokens on .app-container in App.css', () => {
+describe('backgroundThemes CSS chat palettes', () => {
+  it('defines default chat tokens on .app-container in App.css', () => {
     const appCss = readFileSync(new URL('../src/App.css', import.meta.url), 'utf8');
     const match = appCss.match(/\.app-container\s*\{([\s\S]*?)\}/);
     expect(match).not.toBeNull();
     const block = match?.[1] ?? '';
 
-    for (const token of REQUIRED_CHAT_BUBBLE_TOKENS) {
+    for (const token of REQUIRED_CHAT_THEME_TOKENS) {
       expect(block).toContain(`${token}:`);
     }
   });
 
-  it('defines chat bubble token overrides for every non-default theme in backgroundThemes.css', () => {
+  it('defines chat token overrides for every non-default theme in backgroundThemes.css', () => {
     const themesCss = readFileSync(
       new URL('../src/styles/backgroundThemes.css', import.meta.url),
       'utf8'
@@ -135,7 +141,7 @@ describe('backgroundThemes CSS chat bubble palettes', () => {
       expect(match, `Missing CSS block for theme "${theme.id}"`).not.toBeNull();
       const block = match?.[1] ?? '';
 
-      for (const token of REQUIRED_CHAT_BUBBLE_TOKENS) {
+      for (const token of REQUIRED_CHAT_THEME_TOKENS) {
         expect(block, `Missing ${token} for theme "${theme.id}"`).toContain(`${token}:`);
       }
     }

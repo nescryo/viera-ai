@@ -12,14 +12,20 @@
   /* Default Minimal Dark studio backdrop (other presets live in styles/backgroundThemes.css) */
   background-color: #0a0b0f;
   background-image: linear-gradient(180deg, #0a0b10 0%, #11131b 52%, #161923 100%);
-  /* Default Minimal Dark chat bubble palette */
-  --chat-bubble-ai-bg: rgba(18, 20, 28, 0.62);
-  --chat-bubble-ai-bg-solid: rgba(18, 20, 28, 0.82);
-  --chat-bubble-ai-border: rgba(255, 255, 255, 0.08);
-  --chat-bubble-user-bg: rgba(99, 102, 241, 0.55);
-  --chat-bubble-user-bg-solid: rgba(79, 82, 204, 0.78);
-  --chat-bubble-user-border: rgba(165, 180, 252, 0.22);
+  /* Default Minimal Dark chat palette (bubbles, input bar, send button) */
+  --chat-bubble-ai-bg: rgba(16, 18, 25, 0.58);
+  --chat-bubble-ai-bg-solid: rgba(16, 18, 25, 0.82);
+  --chat-bubble-ai-border: rgba(255, 255, 255, 0.07);
+  --chat-bubble-user-bg: rgba(79, 86, 196, 0.48);
+  --chat-bubble-user-bg-solid: rgba(68, 74, 172, 0.8);
+  --chat-bubble-user-border: rgba(165, 180, 252, 0.16);
   --chat-bubble-narrative: #94a3b8;
+  --chat-input-bg: rgba(14, 16, 23, 0.62);
+  --chat-input-bg-solid: rgba(14, 16, 23, 0.84);
+  --chat-input-border: rgba(255, 255, 255, 0.08);
+  --chat-input-focus-border: rgba(129, 140, 248, 0.48);
+  --chat-send-bg: #5558d9;
+  --chat-send-hover-bg: #4649c2;
 }
 
 /* Soft radial glow behind the character */
@@ -47,7 +53,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .app-container::after { animation: none; }
-  .chat-bubble { transition: none; }
+  .chat-bubble,
+  .chat-input-form,
+  .send-btn { transition: none; }
 }
 
 /* Live2D Scene Background */
@@ -530,8 +538,8 @@
 }
 
 .chat-bubble {
-  background: var(--chat-bubble-ai-bg, rgba(18, 20, 28, 0.62));
-  box-shadow: inset 0 0 0 1px var(--chat-bubble-ai-border, rgba(255, 255, 255, 0.08));
+  background: var(--chat-bubble-ai-bg, rgba(16, 18, 25, 0.58));
+  box-shadow: inset 0 0 0 1px var(--chat-bubble-ai-border, rgba(255, 255, 255, 0.07));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   padding: 10px 14px;
@@ -544,8 +552,8 @@
 }
 
 .chat-message--user .chat-bubble {
-  background: var(--chat-bubble-user-bg, rgba(99, 102, 241, 0.55));
-  box-shadow: inset 0 0 0 1px var(--chat-bubble-user-border, rgba(165, 180, 252, 0.22));
+  background: var(--chat-bubble-user-bg, rgba(79, 86, 196, 0.48));
+  box-shadow: inset 0 0 0 1px var(--chat-bubble-user-border, rgba(165, 180, 252, 0.16));
   border-radius: 18px 18px 6px 18px;
   color: #ffffff;
 }
@@ -670,15 +678,15 @@
   margin-top: 10px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(10, 14, 28, 0.6);
+  background: var(--chat-input-bg, rgba(14, 16, 23, 0.62));
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: border-color 0.2s ease;
+  border: 1px solid var(--chat-input-border, rgba(255, 255, 255, 0.08));
+  transition: border-color 0.2s ease, background-color 0.25s ease;
 }
 
 .chat-input-form:focus-within {
-  border-color: var(--focus-ring);
+  border-color: var(--chat-input-focus-border, var(--focus-ring));
 }
 
 .chat-input {
@@ -736,12 +744,12 @@
 }
 
 .send-btn {
-  background: var(--accent-iris);
+  background: var(--chat-send-bg, var(--accent-iris));
   color: #fff;
 }
 
 .send-btn:hover:not(:disabled) {
-  background: var(--accent-iris-hover);
+  background: var(--chat-send-hover-bg, var(--accent-iris-hover));
 }
 
 /* Nothing to send: the button steps back instead of looking broken */
@@ -1285,17 +1293,17 @@
   .chat-bubble {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: var(--chat-bubble-ai-bg-solid, rgba(18, 20, 28, 0.82));
+    background: var(--chat-bubble-ai-bg-solid, rgba(16, 18, 25, 0.82));
   }
 
   .chat-message--user .chat-bubble {
-    background: var(--chat-bubble-user-bg-solid, rgba(79, 82, 204, 0.78));
+    background: var(--chat-bubble-user-bg-solid, rgba(68, 74, 172, 0.8));
   }
 
   .chat-input-form {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: rgba(10, 14, 28, 0.82);
+    background: var(--chat-input-bg-solid, rgba(14, 16, 23, 0.84));
   }
 
   /* 16px prevents mobile Safari from auto-zooming the viewport on focus. */
