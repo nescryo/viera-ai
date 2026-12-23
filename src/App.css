@@ -53,9 +53,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .app-container::after { animation: none; }
-  .chat-bubble,
-  .chat-input-form,
-  .send-btn { transition: none; }
 }
 
 /* Live2D Scene Background */
@@ -1336,5 +1333,11 @@ html.keyboard-open .chat-messages-feed {
 
   .pulseGlow, .speaking-active, .chat-typing span {
     animation: none !important;
+  }
+
+  .chat-bubble,
+  .chat-input-form,
+  .send-btn {
+    transition: none;
   }
 }
