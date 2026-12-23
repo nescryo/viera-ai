@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
 use tracing::{error, info};
 
-use crate::edge_tts::{EdgeSynthesizer, TtsRequest, synthesize_with_fallback};
+use crate::edge_tts::{
+    EdgeSynthesizer, MAX_TTS_TEXT_BYTES, TtsRequest, is_valid_prosody_percent,
+    is_valid_prosody_pitch, is_valid_voice_name, synthesize_with_fallback,
+};
 use crate::fish_proxy::FishProxyClient;
 
 /// Shared state injected into all Axum route handlers.
@@ -69,6 +72,15 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
     })
 }
 
+fn plain_text_error(status: StatusCode, msg: &'static str) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))],
+        msg,
+    )
+        .into_response()
+}
+
 async fn tts_handler(
     State(state): State<AppState>,
     Query(query): Query<TtsQuery>,
@@ -79,12 +91,17 @@ async fn tts_handler(
     };
 
     if text.trim().is_empty() {
-        return (
+        return plain_text_error(
             StatusCode::BAD_REQUEST,
-            [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))],
             "Query parameter 'text' must not be empty",
-        )
-            .into_response();
+        );
+    }
+
+    if text.len() > MAX_TTS_TEXT_BYTES {
+        return plain_text_error(
+            StatusCode::BAD_REQUEST,
+            "Query parameter 'text' exceeds maximum allowed length",
+        );
     }
 
     let character = query
@@ -96,23 +113,46 @@ async fn tts_handler(
     let selected_voice = query
         .voice
         .as_deref()
-        .filter(|s| !s.trim().is_empty())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or(&state.primary_voice);
 
+    if !is_valid_voice_name(selected_voice) {
+        return plain_text_error(StatusCode::BAD_REQUEST, "Invalid query parameter 'voice'");
+    }
+
     let mut request = TtsRequest::new(text, selected_voice);
-    if let Some(rate) = query.rate.filter(|s| !s.trim().is_empty()) {
-        request.rate = rate;
+    if let Some(rate) = query.rate.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_valid_prosody_percent(rate) {
+            return plain_text_error(
+                StatusCode::BAD_REQUEST,
+                "Invalid query parameter 'rate' (expected e.g. +0% or -15%)",
+            );
+        }
+        request.rate = rate.to_string();
     }
-    if let Some(pitch) = query.pitch.filter(|s| !s.trim().is_empty()) {
-        request.pitch = pitch;
+    if let Some(pitch) = query.pitch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_valid_prosody_pitch(pitch) {
+            return plain_text_error(
+                StatusCode::BAD_REQUEST,
+                "Invalid query parameter 'pitch' (expected e.g. +0Hz or -10Hz)",
+            );
+        }
+        request.pitch = pitch.to_string();
     }
-    if let Some(volume) = query.volume.filter(|s| !s.trim().is_empty()) {
-        request.volume = volume;
+    if let Some(volume) = query.volume.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_valid_prosody_percent(volume) {
+            return plain_text_error(
+                StatusCode::BAD_REQUEST,
+                "Invalid query parameter 'volume' (expected e.g. +0% or -20%)",
+            );
+        }
+        request.volume = volume.to_string();
     }
 
     info!(
-        character = %character,
-        voice = %request.voice,
+        character = ?character,
+        voice = ?request.voice,
         text_len = request.text.len(),
         "Synthesizing Edge TTS audio"
     );
@@ -129,12 +169,7 @@ async fn tts_handler(
         }
         Err(err) => {
             error!(error = %err, "Failed to synthesize Edge TTS audio");
-            (
-                StatusCode::BAD_GATEWAY,
-                [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))],
-                format!("Failed to generate audio: {err}"),
-            )
-                .into_response()
+            plain_text_error(StatusCode::BAD_GATEWAY, "Failed to generate audio")
         }
     }
 }

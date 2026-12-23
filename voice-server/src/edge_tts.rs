@@ -27,10 +27,17 @@ const TICKS_PER_SEC: i128 = 10_000_000;
 const GEC_WINDOW_SECS: i64 = 300;
 /// Output audio format requested from Microsoft Edge TTS.
 const OUTPUT_FORMAT: &str = "audio-24khz-48kbitrate-mono-mp3";
-/// Browser User-Agent matching Edge Read Aloud.
-const EDGE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
+/// Default Edge Chromium major version when `Sec-MS-GEC-Version` cannot be parsed.
+const DEFAULT_EDGE_MAJOR_VERSION: &str = "143";
 /// Origin header sent by the Edge Read Aloud extension.
 const EDGE_ORIGIN: &str = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold";
+
+/// Maximum accepted raw text length for a single `/tts` request (32 KiB).
+pub const MAX_TTS_TEXT_BYTES: usize = 32 * 1024;
+/// Maximum XML-escaped payload size per SSML WebSocket frame (safe margin under 4096 bytes).
+pub const MAX_SSML_CHUNK_BYTES: usize = 3600;
+/// Maximum synthesized audio payload buffered in memory per request (16 MiB).
+pub const MAX_AUDIO_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 
 /// Parameters for a single Edge TTS synthesis call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +66,10 @@ impl TtsRequest {
 #[derive(Debug)]
 pub enum EdgeTtsError {
     EmptyText,
+    TextTooLong {
+        len: usize,
+        max: usize,
+    },
     InvalidConfig(String),
     HandshakeRejected {
         endpoint: String,
@@ -67,12 +78,26 @@ pub enum EdgeTtsError {
     WebSocket(String),
     Timeout(Duration),
     NoAudioReceived,
+    AudioTooLarge {
+        max: usize,
+    },
+}
+
+impl EdgeTtsError {
+    /// Returns true only when retrying with a fallback voice is likely to help
+    /// (voice-level failure rather than transport, timeout, or handshake rejection).
+    pub fn should_try_fallback_voice(&self) -> bool {
+        matches!(self, Self::NoAudioReceived)
+    }
 }
 
 impl fmt::Display for EdgeTtsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyText => write!(f, "synthesis text must not be empty"),
+            Self::TextTooLong { len, max } => {
+                write!(f, "synthesis text length {len} exceeds maximum {max} bytes")
+            }
             Self::InvalidConfig(msg) => write!(f, "invalid Edge TTS configuration: {msg}"),
             Self::HandshakeRejected { endpoint, status } => {
                 write!(f, "Edge TTS WebSocket handshake to {endpoint} rejected with HTTP {status}")
@@ -80,6 +105,9 @@ impl fmt::Display for EdgeTtsError {
             Self::WebSocket(msg) => write!(f, "Edge TTS WebSocket error: {msg}"),
             Self::Timeout(dur) => write!(f, "Edge TTS synthesis timed out after {}s", dur.as_secs()),
             Self::NoAudioReceived => write!(f, "Edge TTS completed without returning audio bytes"),
+            Self::AudioTooLarge { max } => {
+                write!(f, "Edge TTS response exceeded maximum buffer size of {max} bytes")
+            }
         }
     }
 }
@@ -99,6 +127,7 @@ pub struct EdgeTtsClient {
     endpoints: Vec<String>,
     trusted_token: String,
     sec_ms_gec_version: String,
+    user_agent: String,
     timeout_duration: Duration,
     clock_skew_secs: AtomicI64,
 }
@@ -106,20 +135,28 @@ pub struct EdgeTtsClient {
 impl EdgeTtsClient {
     /// Constructs a client from the shared server configuration.
     pub fn from_config(config: &ServerConfig) -> Self {
+        let user_agent = build_edge_user_agent(&config.edge_sec_ms_gec_version);
         Self {
             endpoints: config.edge_wss_endpoints.clone(),
             trusted_token: config.edge_trusted_token.clone(),
             sec_ms_gec_version: config.edge_sec_ms_gec_version.clone(),
+            user_agent,
             timeout_duration: config.request_timeout,
             clock_skew_secs: AtomicI64::new(0),
         }
     }
 
-    /// Synthesizes `request` by trying configured endpoints in order and adjusting
-    /// clock skew once if a server responds with HTTP 403 + a `Date` header.
+    /// Synthesizes `request` by splitting long text into SSML-safe chunks, trying configured
+    /// endpoints in order, and adjusting clock skew once on HTTP 403 + `Date` header.
     pub async fn synthesize_audio(&self, request: &TtsRequest) -> Result<Bytes, EdgeTtsError> {
         if request.text.trim().is_empty() {
             return Err(EdgeTtsError::EmptyText);
+        }
+        if request.text.len() > MAX_TTS_TEXT_BYTES {
+            return Err(EdgeTtsError::TextTooLong {
+                len: request.text.len(),
+                max: MAX_TTS_TEXT_BYTES,
+            });
         }
         if self.endpoints.is_empty() {
             return Err(EdgeTtsError::InvalidConfig(
@@ -127,6 +164,40 @@ impl EdgeTtsClient {
             ));
         }
 
+        let chunks = split_text_for_ssml(&request.text, MAX_SSML_CHUNK_BYTES);
+        if chunks.is_empty() {
+            return Err(EdgeTtsError::EmptyText);
+        }
+
+        if chunks.len() == 1 {
+            let mut single_req = request.clone();
+            single_req.text = chunks.into_iter().next().unwrap_or_default();
+            return self.synthesize_chunk_across_endpoints(&single_req).await;
+        }
+
+        let mut combined = Vec::new();
+        for chunk_text in chunks {
+            let mut chunk_req = request.clone();
+            chunk_req.text = chunk_text;
+            let part = self.synthesize_chunk_across_endpoints(&chunk_req).await?;
+            if combined.len().saturating_add(part.len()) > MAX_AUDIO_BUFFER_BYTES {
+                return Err(EdgeTtsError::AudioTooLarge {
+                    max: MAX_AUDIO_BUFFER_BYTES,
+                });
+            }
+            combined.extend_from_slice(&part);
+        }
+
+        if combined.is_empty() {
+            return Err(EdgeTtsError::NoAudioReceived);
+        }
+        Ok(Bytes::from(combined))
+    }
+
+    async fn synthesize_chunk_across_endpoints(
+        &self,
+        request: &TtsRequest,
+    ) -> Result<Bytes, EdgeTtsError> {
         let mut last_err = EdgeTtsError::InvalidConfig("no attempts made".to_string());
 
         for endpoint in &self.endpoints {
@@ -205,7 +276,9 @@ impl EdgeTtsClient {
         headers.insert("Pragma", HeaderValue::from_static("no-cache"));
         headers.insert("Cache-Control", HeaderValue::from_static("no-cache"));
         headers.insert("Origin", HeaderValue::from_static(EDGE_ORIGIN));
-        headers.insert("User-Agent", HeaderValue::from_static(EDGE_USER_AGENT));
+        if let Ok(ua_val) = HeaderValue::from_str(&self.user_agent) {
+            headers.insert("User-Agent", ua_val);
+        }
         headers.insert(
             "Accept-Encoding",
             HeaderValue::from_static("gzip, deflate, br"),
@@ -216,6 +289,8 @@ impl EdgeTtsClient {
         if let Ok(header_val) = HeaderValue::from_str(&cookie_val) {
             headers.insert("Cookie", header_val);
         }
+
+        let timestamp = format_speech_timestamp_unix(self.current_adjusted_unix_secs());
 
         let fut = async move {
             let (mut ws_stream, _response) = connect_async(ws_request).await.map_err(|err| {
@@ -234,7 +309,6 @@ impl EdgeTtsClient {
                 AttemptError::WebSocket(err.to_string())
             })?;
 
-            let timestamp = format_speech_timestamp(SystemTime::now());
             let config_msg = build_speech_config_message(&timestamp);
             ws_stream
                 .send(Message::Text(config_msg.into()))
@@ -255,6 +329,11 @@ impl EdgeTtsClient {
                 match frame {
                     Message::Binary(data) => {
                         if let Some(chunk) = parse_binary_audio_frame(&data) {
+                            if audio_buf.len().saturating_add(chunk.len()) > MAX_AUDIO_BUFFER_BYTES
+                            {
+                                let _ = ws_stream.close(None).await;
+                                return Err(AttemptError::AudioTooLarge(MAX_AUDIO_BUFFER_BYTES));
+                            }
                             audio_buf.extend_from_slice(chunk);
                         }
                     }
@@ -281,13 +360,17 @@ impl EdgeTtsClient {
             .map_err(|_| AttemptError::Timeout(self.timeout_duration))?
     }
 
-    fn current_sec_ms_gec(&self) -> String {
+    fn current_adjusted_unix_secs(&self) -> i64 {
         let unix_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let skew = self.clock_skew_secs.load(Ordering::Relaxed);
-        generate_sec_ms_gec(unix_secs + skew, &self.trusted_token)
+        unix_secs + skew
+    }
+
+    fn current_sec_ms_gec(&self) -> String {
+        generate_sec_ms_gec(self.current_adjusted_unix_secs(), &self.trusted_token)
     }
 
     fn apply_server_date_skew(&self, date_header: &str) -> bool {
@@ -324,6 +407,7 @@ enum AttemptError {
     WebSocket(String),
     Timeout(Duration),
     NoAudioReceived,
+    AudioTooLarge(usize),
 }
 
 impl AttemptError {
@@ -337,12 +421,13 @@ impl AttemptError {
             Self::WebSocket(msg) => EdgeTtsError::WebSocket(msg),
             Self::Timeout(dur) => EdgeTtsError::Timeout(dur),
             Self::NoAudioReceived => EdgeTtsError::NoAudioReceived,
+            Self::AudioTooLarge(max) => EdgeTtsError::AudioTooLarge { max },
         }
     }
 }
 
-/// Synthesizes with `primary_request`, falling back to `fallback_voice` when
-/// configured and distinct (matching `vits_server.py`'s Nanami -> Ana fallback).
+/// Synthesizes with `primary_request`, falling back to `fallback_voice` when configured,
+/// distinct, and the primary failure is a voice-level failure (`NoAudioReceived`).
 pub async fn synthesize_with_fallback(
     synthesizer: &dyn EdgeSynthesizer,
     primary_request: &TtsRequest,
@@ -351,6 +436,9 @@ pub async fn synthesize_with_fallback(
     match synthesizer.synthesize(primary_request).await {
         Ok(audio) => Ok(audio),
         Err(primary_err) => {
+            if !primary_err.should_try_fallback_voice() {
+                return Err(primary_err);
+            }
             let Some(fallback) = fallback_voice else {
                 return Err(primary_err);
             };
@@ -361,13 +449,31 @@ pub async fn synthesize_with_fallback(
                 primary_voice = %primary_request.voice,
                 fallback_voice = %fallback,
                 error = %primary_err,
-                "Primary voice synthesis failed, trying fallback voice"
+                "Primary voice synthesis returned no audio, trying fallback voice"
             );
             let mut fallback_req = primary_request.clone();
             fallback_req.voice = fallback.to_string();
             synthesizer.synthesize(&fallback_req).await
         }
     }
+}
+
+/// Builds the Edge Read Aloud `User-Agent`, deriving the Chromium/Edge major version from
+/// `sec_ms_gec_version` (e.g. `1-143.0.3650.75` -> `143`).
+pub fn build_edge_user_agent(sec_ms_gec_version: &str) -> String {
+    let major = sec_ms_gec_version
+        .split_once('-')
+        .map(|(_, ver)| ver)
+        .unwrap_or(sec_ms_gec_version)
+        .split('.')
+        .next()
+        .filter(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or(DEFAULT_EDGE_MAJOR_VERSION);
+
+    format!(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+         (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36 Edg/{major}.0.0.0"
+    )
 }
 
 /// Generates the 64-character uppercase hex `Sec-MS-GEC` security token from a
@@ -415,7 +521,7 @@ pub fn build_ws_url(
     Ok(url)
 }
 
-/// Escapes XML special characters and strips invalid XML 1.0 control characters.
+/// Escapes XML special characters and strips invalid XML 1.0 control/non-character code points.
 pub fn escape_ssml_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -425,16 +531,153 @@ pub fn escape_ssml_text(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            // Drop ASCII control characters invalid in XML 1.0 (keep tab, LF, CR).
-            '\u{0000}'..='\u{0008}' | '\u{000B}' | '\u{000C}' | '\u{000E}'..='\u{001F}' => {}
+            // Drop ASCII control chars invalid in XML 1.0 (keep tab, LF, CR), DEL, and non-chars.
+            '\u{0000}'..='\u{0008}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000E}'..='\u{001F}'
+            | '\u{007F}'
+            | '\u{FFFE}'
+            | '\u{FFFF}' => {}
             _ => out.push(ch),
         }
     }
     out
 }
 
-/// Derives `xml:lang` (e.g. `ja-JP`) from a Microsoft neural voice name (e.g. `ja-JP-NanamiNeural`).
+/// Escapes an XML attribute value, also stripping CR/LF/TAB characters.
+pub fn escape_ssml_attr(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\t' | '\n' | '\r' => {}
+            _ => out.push_str(&escape_ssml_char(ch)),
+        }
+    }
+    out
+}
+
+fn escape_ssml_char(ch: char) -> String {
+    let mut buf = [0u8; 4];
+    escape_ssml_text(ch.encode_utf8(&mut buf))
+}
+
+fn escaped_char_byte_len(ch: char) -> usize {
+    match ch {
+        '&' => 5,
+        '<' | '>' => 4,
+        '"' | '\'' => 6,
+        '\u{0000}'..='\u{0008}'
+        | '\u{000B}'
+        | '\u{000C}'
+        | '\u{000E}'..='\u{001F}'
+        | '\u{007F}'
+        | '\u{FFFE}'
+        | '\u{FFFF}' => 0,
+        _ => ch.len_utf8(),
+    }
+}
+
+/// Splits text into UTF-8-safe chunks whose XML-escaped representation does not exceed
+/// `max_escaped_bytes`, preferring sentence, newline, or whitespace boundaries.
+pub fn split_text_for_ssml(text: &str, max_escaped_bytes: usize) -> Vec<String> {
+    let max_bytes = max_escaped_bytes.max(6);
+    let mut chunks = Vec::new();
+    let mut remaining = text.trim();
+
+    while !remaining.is_empty() {
+        let mut escaped_len = 0usize;
+        let mut fit_end = 0usize;
+        let mut last_sentence_end = None;
+        let mut last_whitespace_end = None;
+        let mut fits_all = true;
+
+        for (idx, ch) in remaining.char_indices() {
+            let char_cost = escaped_char_byte_len(ch);
+            if escaped_len + char_cost > max_bytes {
+                fits_all = false;
+                break;
+            }
+            escaped_len += char_cost;
+            let next_idx = idx + ch.len_utf8();
+            fit_end = next_idx;
+
+            if matches!(ch, '\n' | '.' | '!' | '?' | '。' | '！' | '？') {
+                last_sentence_end = Some(next_idx);
+            } else if ch.is_whitespace() {
+                last_whitespace_end = Some(next_idx);
+            }
+        }
+
+        if fits_all {
+            let piece = remaining.trim();
+            if !piece.is_empty() {
+                chunks.push(piece.to_string());
+            }
+            break;
+        }
+
+        let min_preferred = fit_end / 2;
+        let split_at = last_sentence_end
+            .filter(|&pos| pos >= min_preferred)
+            .or_else(|| last_whitespace_end.filter(|&pos| pos >= min_preferred))
+            .unwrap_or(fit_end)
+            .max(remaining.chars().next().map_or(0, char::len_utf8));
+
+        let (head, tail) = remaining.split_at(split_at);
+        let piece = head.trim();
+        if !piece.is_empty() {
+            chunks.push(piece.to_string());
+        }
+        remaining = tail.trim_start();
+    }
+
+    chunks
+}
+
+/// Validates a voice identifier from query input (short name or Microsoft full voice name).
+pub fn is_valid_voice_name(voice: &str) -> bool {
+    let trimmed = voice.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | '"' | '\'' | '&')
+        })
+}
+
+/// Validates SSML percentage prosody values such as `+0%`, `-20%`, or `10%`.
+pub fn is_valid_prosody_percent(val: &str) -> bool {
+    let trimmed = val.trim();
+    let Some(num) = trimmed.strip_suffix('%') else {
+        return false;
+    };
+    let digits = num.strip_prefix(['+', '-']).unwrap_or(num);
+    !digits.is_empty() && digits.len() <= 3 && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Validates SSML pitch prosody values such as `+0Hz`, `-15Hz`, or `+10%`.
+pub fn is_valid_prosody_pitch(val: &str) -> bool {
+    let trimmed = val.trim();
+    let Some(num) = trimmed.strip_suffix("Hz").or_else(|| trimmed.strip_suffix('%')) else {
+        return false;
+    };
+    let digits = num.strip_prefix(['+', '-']).unwrap_or(num);
+    !digits.is_empty() && digits.len() <= 3 && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Derives `xml:lang` (e.g. `ja-JP`) from either a short neural voice name
+/// (`ja-JP-NanamiNeural`) or a full Edge voice descriptor
+/// (`Microsoft Server Speech Text to Speech Voice (ja-JP, NanamiNeural)`).
 pub fn extract_voice_locale(voice: &str) -> &str {
+    if let Some((_, after_paren)) = voice.split_once('(')
+        && let Some((locale, _)) = after_paren.split_once(',')
+    {
+        let trimmed = locale.trim();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+    }
+
     let mut parts = voice.split('-');
     if let (Some(lang), Some(region)) = (parts.next(), parts.next())
         && !lang.is_empty()
@@ -458,11 +701,11 @@ pub fn build_speech_config_message(timestamp: &str) -> String {
 
 /// Builds the `Path:ssml` synthesis frame for the Edge TTS WebSocket.
 pub fn build_ssml_message(request_id: &str, timestamp: &str, req: &TtsRequest) -> String {
-    let locale = escape_ssml_text(extract_voice_locale(&req.voice));
-    let voice = escape_ssml_text(&req.voice);
-    let pitch = escape_ssml_text(&req.pitch);
-    let rate = escape_ssml_text(&req.rate);
-    let volume = escape_ssml_text(&req.volume);
+    let locale = escape_ssml_attr(extract_voice_locale(&req.voice));
+    let voice = escape_ssml_attr(&req.voice);
+    let pitch = escape_ssml_attr(&req.pitch);
+    let rate = escape_ssml_attr(&req.rate);
+    let volume = escape_ssml_attr(&req.volume);
     let text = escape_ssml_text(&req.text);
 
     format!(
@@ -510,14 +753,45 @@ pub fn is_turn_end_message(text: &str) -> bool {
         .any(|line| line.trim().eq_ignore_ascii_case("Path:turn.end"))
 }
 
+/// Formats a UTC Unix timestamp using the JavaScript `Date` UTC format expected by
+/// Microsoft Edge Read Aloud (e.g. `Wed Dec 23 2026 04:03:32 GMT+0000 (Coordinated Universal Time)`).
+pub fn format_speech_timestamp_unix(unix_secs: i64) -> String {
+    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    let days = unix_secs.div_euclid(86_400);
+    let secs_of_day = unix_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    let wday = usize::try_from((days + 4).rem_euclid(7)).unwrap_or(0);
+
+    // Howard Hinnant's civil-from-days algorithm (Gregorian calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+
+    let month_idx = usize::try_from(month - 1).unwrap_or(0);
+    format!(
+        "{} {} {:02} {:04} {:02}:{:02}:{:02} GMT+0000 (Coordinated Universal Time)",
+        WEEKDAYS[wday], MONTHS[month_idx], day, year, hour, minute, second
+    )
+}
+
 fn generate_request_id() -> String {
     Uuid::new_v4().simple().to_string()
 }
 
 fn generate_muid() -> String {
     Uuid::new_v4().simple().to_string().to_ascii_uppercase()
-}
-
-fn format_speech_timestamp(now: SystemTime) -> String {
-    httpdate::fmt_http_date(now)
 }

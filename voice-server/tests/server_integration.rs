@@ -19,8 +19,10 @@ use tower::ServiceExt;
 
 use viera_voice_server::config::{parse_bind_addr, ServerConfig};
 use viera_voice_server::edge_tts::{
-    build_speech_config_message, build_ssml_message, build_ws_url, escape_ssml_text,
-    extract_voice_locale, generate_sec_ms_gec, is_turn_end_message, parse_binary_audio_frame,
+    build_edge_user_agent, build_speech_config_message, build_ssml_message, build_ws_url,
+    escape_ssml_attr, escape_ssml_text, extract_voice_locale, format_speech_timestamp_unix,
+    generate_sec_ms_gec, is_turn_end_message, is_valid_prosody_percent, is_valid_prosody_pitch,
+    is_valid_voice_name, parse_binary_audio_frame, split_text_for_ssml, synthesize_with_fallback,
     EdgeSynthesizer, EdgeTtsClient, EdgeTtsError, TtsRequest,
 };
 use viera_voice_server::fish_proxy::{build_upstream_url, FishProxyClient};
@@ -43,7 +45,7 @@ impl EdgeSynthesizer for StubSynthesizer {
         Box::pin(async move {
             calls.lock().unwrap().push(request.clone());
             if fail_voice.as_deref() == Some(request.voice.as_str()) {
-                return Err(EdgeTtsError::WebSocket("simulated primary voice failure".into()));
+                return Err(EdgeTtsError::NoAudioReceived);
             }
             Ok(audio)
         })
@@ -145,26 +147,91 @@ fn ws_url_uses_expected_auth_query_param_per_endpoint() {
 
 #[test]
 fn ssml_escaping_and_locale_extraction_work_safely() {
-    let escaped = escape_ssml_text("Hello <DeepSeek> & \"friends\" '\u{0000}\u{0007}こんにちは'");
+    let escaped = escape_ssml_text(
+        "Hello <DeepSeek> & \"friends\" '\u{0000}\u{0007}\u{007F}\u{FFFE}\u{FFFF}こんにちは'",
+    );
     assert_eq!(
         escaped,
         "Hello &lt;DeepSeek&gt; &amp; &quot;friends&quot; &apos;こんにちは&apos;"
     );
+    assert_eq!(escape_ssml_attr("ja-JP\r\n\t-Nanami"), "ja-JP-Nanami");
 
     assert_eq!(extract_voice_locale("ja-JP-NanamiNeural"), "ja-JP");
     assert_eq!(extract_voice_locale("en-US-AnaNeural"), "en-US");
+    assert_eq!(
+        extract_voice_locale(
+            "Microsoft Server Speech Text to Speech Voice (ja-JP, NanamiNeural)"
+        ),
+        "ja-JP"
+    );
     assert_eq!(extract_voice_locale("invalid"), "en-US");
 
     let req = TtsRequest::new("A & B", "ja-JP-NanamiNeural");
-    let ssml = build_ssml_message("req123", "Wed, 23 Dec 2026 00:00:00 GMT", &req);
+    let ts = format_speech_timestamp_unix(1_797_984_000);
+    assert_eq!(
+        ts,
+        "Wed Dec 23 2026 00:00:00 GMT+0000 (Coordinated Universal Time)"
+    );
+    assert_eq!(
+        format_speech_timestamp_unix(0),
+        "Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)"
+    );
+    assert_eq!(
+        format_speech_timestamp_unix(1_709_210_096),
+        "Thu Feb 29 2024 12:34:56 GMT+0000 (Coordinated Universal Time)"
+    );
+
+    let ssml = build_ssml_message("req123", &ts, &req);
     assert!(ssml.contains("Path:ssml\r\n\r\n"));
     assert!(ssml.contains("xml:lang='ja-JP'"));
     assert!(ssml.contains("<voice name='ja-JP-NanamiNeural'>"));
     assert!(ssml.contains(">A &amp; B<"));
 
-    let cfg = build_speech_config_message("Wed, 23 Dec 2026 00:00:00 GMT");
+    let cfg = build_speech_config_message(&ts);
     assert!(cfg.contains("Path:speech.config\r\n\r\n"));
     assert!(cfg.contains("audio-24khz-48kbitrate-mono-mp3"));
+    assert!(cfg.contains("GMT+0000 (Coordinated Universal Time)"));
+}
+
+#[test]
+fn edge_user_agent_chunking_and_param_validators() {
+    assert!(build_edge_user_agent("1-150.0.1234.56").contains("Chrome/150.0.0.0"));
+    assert!(build_edge_user_agent("1-150.0.1234.56").contains("Edg/150.0.0.0"));
+    assert!(build_edge_user_agent("invalid").contains("Edg/143.0.0.0"));
+
+    // Split long multi-byte Japanese text and XML-escaped chars cleanly without exceeding budget.
+    let long_jp = "こんにちは、世界！".repeat(40);
+    let chunks = split_text_for_ssml(&long_jp, 120);
+    assert!(chunks.len() > 1);
+    for chunk in &chunks {
+        assert!(escape_ssml_text(chunk).len() <= 120);
+    }
+    assert_eq!(chunks.concat(), long_jp);
+
+    let xml_heavy = "&<>\"'".repeat(10);
+    let xml_chunks = split_text_for_ssml(&xml_heavy, 30);
+    assert!(xml_chunks.len() > 1);
+    for chunk in &xml_chunks {
+        assert!(escape_ssml_text(chunk).len() <= 30);
+    }
+
+    assert!(is_valid_voice_name("ja-JP-NanamiNeural"));
+    assert!(is_valid_voice_name(
+        "Microsoft Server Speech Text to Speech Voice (ja-JP, NanamiNeural)"
+    ));
+    assert!(!is_valid_voice_name("ja-JP<script>"));
+    assert!(!is_valid_voice_name("bad\nvoice"));
+
+    assert!(is_valid_prosody_percent("+0%"));
+    assert!(is_valid_prosody_percent("-25%"));
+    assert!(!is_valid_prosody_percent("fast"));
+    assert!(!is_valid_prosody_percent("+1000%"));
+
+    assert!(is_valid_prosody_pitch("+0Hz"));
+    assert!(is_valid_prosody_pitch("-15Hz"));
+    assert!(is_valid_prosody_pitch("+10%"));
+    assert!(!is_valid_prosody_pitch("+0hz"));
+    assert!(!is_valid_prosody_pitch("high"));
 }
 
 #[test]
@@ -544,4 +611,223 @@ async fn fish_audio_proxy_blocks_redirects_strips_cookies_and_avoids_chunked_get
         .await
         .unwrap();
     assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn edge_tts_client_retries_403_with_server_date_skew_and_sends_dynamic_ua() {
+    use tokio_tungstenite::accept_hdr_async;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request as WsReq, Response as WsResp};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let seen_tokens: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_ua: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let tokens_clone = Arc::clone(&seen_tokens);
+    let ua_clone = Arc::clone(&seen_ua);
+
+    let server_task = tokio::spawn(async move {
+        // First connection: reject with HTTP 403 and a skewed Date header (year 2030).
+        let (stream1, _) = listener.accept().await.unwrap();
+        let t1 = Arc::clone(&tokens_clone);
+        let u1 = Arc::clone(&ua_clone);
+        let _ = accept_hdr_async(stream1, move |req: &WsReq, _resp: WsResp| {
+            let query = req.uri().query().unwrap_or("");
+            for pair in query.split('&') {
+                if let Some(tok) = pair.strip_prefix("Sec-MS-GEC=") {
+                    t1.lock().unwrap().push(tok.to_string());
+                }
+            }
+            if let Some(ua) = req.headers().get("user-agent").and_then(|v| v.to_str().ok()) {
+                *u1.lock().unwrap() = Some(ua.to_string());
+            }
+            let err_resp = axum::http::Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .header("Date", "Tue, 01 Jan 2030 00:00:00 GMT")
+                .body(Some("clock skewed".to_string()))
+                .unwrap();
+            Err(err_resp)
+        })
+        .await;
+
+        // Second connection: accept and verify rotated Sec-MS-GEC + skew-adjusted X-Timestamp.
+        let (stream2, _) = listener.accept().await.unwrap();
+        let t2 = Arc::clone(&tokens_clone);
+        let mut ws = accept_hdr_async(stream2, move |req: &WsReq, resp: WsResp| {
+            let query = req.uri().query().unwrap_or("");
+            for pair in query.split('&') {
+                if let Some(tok) = pair.strip_prefix("Sec-MS-GEC=") {
+                    t2.lock().unwrap().push(tok.to_string());
+                }
+            }
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+
+        let cfg_msg = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let _ssml_msg = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        assert!(
+            cfg_msg.contains("2030"),
+            "expected skew-adjusted X-Timestamp in 2030, got: {cfg_msg}"
+        );
+        assert!(cfg_msg.contains("GMT+0000 (Coordinated Universal Time)"));
+
+        let f = make_binary_frame("X-RequestId:1\r\nPath:audio\r\n", b"RETRY_OK_MP3");
+        ws.send(Message::Binary(f.into())).await.unwrap();
+        ws.send(Message::Text("X-RequestId:1\r\nPath:turn.end\r\n\r\n".into()))
+            .await
+            .unwrap();
+    });
+
+    let cfg = ServerConfig {
+        edge_wss_endpoints: vec![format!("ws://{addr}/edge/v1")],
+        edge_sec_ms_gec_version: "1-150.0.1000.1".to_string(),
+        request_timeout: Duration::from_secs(5),
+        ..ServerConfig::default()
+    };
+    let client = EdgeTtsClient::from_config(&cfg);
+    let audio = client
+        .synthesize_audio(&TtsRequest::new("Skew test", "ja-JP-NanamiNeural"))
+        .await
+        .unwrap();
+
+    server_task.await.unwrap();
+    assert_eq!(audio, Bytes::from_static(b"RETRY_OK_MP3"));
+
+    let tokens = seen_tokens.lock().unwrap();
+    assert_eq!(tokens.len(), 2);
+    assert_ne!(tokens[0], tokens[1], "Sec-MS-GEC must rotate after 403 Date skew");
+    assert!(
+        seen_ua
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(|ua| ua.contains("Edg/150.0.0.0"))
+    );
+}
+
+#[tokio::test]
+async fn edge_tts_client_fails_over_between_endpoints_and_enforces_timeout() {
+    // 1. Primary endpoint fails (closed port), secondary mock WS succeeds.
+    let bad_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = bad_listener.local_addr().unwrap();
+    drop(bad_listener);
+
+    let good_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let good_addr = good_listener.local_addr().unwrap();
+    let good_task = tokio::spawn(async move {
+        let (stream, _) = good_listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let _ = ws.next().await;
+        let _ = ws.next().await;
+        let f = make_binary_frame("X-RequestId:2\r\nPath:audio\r\n", b"FAILOVER_MP3");
+        ws.send(Message::Binary(f.into())).await.unwrap();
+        ws.send(Message::Text("X-RequestId:2\r\nPath:turn.end\r\n\r\n".into()))
+            .await
+            .unwrap();
+    });
+
+    let cfg = ServerConfig {
+        edge_wss_endpoints: vec![
+            format!("ws://{dead_addr}/dead"),
+            format!("ws://{good_addr}/live"),
+        ],
+        request_timeout: Duration::from_secs(5),
+        ..ServerConfig::default()
+    };
+    let client = EdgeTtsClient::from_config(&cfg);
+    let audio = client
+        .synthesize_audio(&TtsRequest::new("Failover", "ja-JP-NanamiNeural"))
+        .await
+        .unwrap();
+    good_task.await.unwrap();
+    assert_eq!(audio, Bytes::from_static(b"FAILOVER_MP3"));
+
+    // 2. Stalled WebSocket triggers Timeout error.
+    let stall_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stall_addr = stall_listener.local_addr().unwrap();
+    let stall_task = tokio::spawn(async move {
+        let (stream, _) = stall_listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let _ = ws.next().await;
+        let _ = ws.next().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+
+    let timeout_cfg = ServerConfig {
+        edge_wss_endpoints: vec![format!("ws://{stall_addr}/stall")],
+        request_timeout: Duration::from_millis(120),
+        ..ServerConfig::default()
+    };
+    let timeout_client = EdgeTtsClient::from_config(&timeout_cfg);
+    let err = timeout_client
+        .synthesize_audio(&TtsRequest::new("Slow", "ja-JP-NanamiNeural"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, EdgeTtsError::Timeout(_)));
+    stall_task.abort();
+}
+
+#[tokio::test]
+async fn fallback_voice_skips_transport_errors_and_routes_validate_query_params() {
+    struct TimeoutSynth {
+        calls: Arc<Mutex<usize>>,
+    }
+    impl EdgeSynthesizer for TimeoutSynth {
+        fn synthesize<'a>(
+            &'a self,
+            _request: &'a TtsRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<Bytes, EdgeTtsError>> + Send + 'a>> {
+            let calls = Arc::clone(&self.calls);
+            Box::pin(async move {
+                *calls.lock().unwrap() += 1;
+                Err(EdgeTtsError::Timeout(Duration::from_secs(1)))
+            })
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(0usize));
+    let synth = TimeoutSynth {
+        calls: Arc::clone(&calls),
+    };
+    let req = TtsRequest::new("Hi", "ja-JP-NanamiNeural");
+    let err = synthesize_with_fallback(&synth, &req, Some("en-US-AnaNeural"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, EdgeTtsError::Timeout(_)));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        1,
+        "Timeout must not trigger a redundant fallback voice attempt"
+    );
+
+    // Invalid prosody / voice query params must be rejected with 400 before calling synthesizer.
+    let route_calls = Arc::new(Mutex::new(Vec::new()));
+    let state = AppState {
+        synthesizer: Arc::new(StubSynthesizer {
+            calls: Arc::clone(&route_calls),
+            fail_voice: None,
+            audio: Bytes::from_static(b"OK"),
+        }),
+        fish_proxy: FishProxyClient::new("http://127.0.0.1:1", Duration::from_secs(2)).unwrap(),
+        primary_voice: "ja-JP-NanamiNeural".to_string(),
+        fallback_voice: "en-US-AnaNeural".to_string(),
+    };
+    let app = build_router(state);
+
+    for bad_uri in [
+        "/tts?text=Hello&rate=fast",
+        "/tts?text=Hello&pitch=superhigh",
+        "/tts?text=Hello&volume=loud",
+        "/tts?text=Hello&voice=bad%3Cvoice%3E",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(bad_uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "uri: {bad_uri}");
+    }
+    assert!(route_calls.lock().unwrap().is_empty());
 }
